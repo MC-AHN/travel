@@ -1,9 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowLeft, ArrowRight, Check, CheckCircle2 } from 'lucide-react';
-import { SectionHeading } from '../ui/common.jsx';
-import { packages } from '../../data.js';
+import { createWhatsAppHref, SectionHeading } from '../ui/common.jsx';
+import { useSiteContent } from '../../cms/SiteContentContext.jsx';
 
-const umrahPackages = packages.filter(item => item.category === 'Umrah');
 const steps = ['Paket', 'Data pendaftar', 'Tinjau'];
 const initialForm = {
   packageId: '',
@@ -13,48 +12,46 @@ const initialForm = {
   note: ''
 };
 const registrationApiEnabled = import.meta.env.VITE_REGISTRATION_API_ENABLED === 'true';
-const returnedFromPayment = new URLSearchParams(window.location.search).get('payment') === 'return';
 
 function formatPackageName(packageItem) {
   return `${packageItem.title} — ${packageItem.departure}`;
 }
 
+function formatCurrency(amount) {
+  return new Intl.NumberFormat('id-ID', {
+    style: 'currency',
+    currency: 'IDR',
+    maximumFractionDigits: 0
+  }).format(amount);
+}
+
 export default function RegistrationForm() {
+  const { content, packages } = useSiteContent();
+  const umrahPackages = packages.filter(item => item.category === 'Umrah' && item.isActive !== false);
   const [form, setForm] = useState(initialForm);
   const [step, setStep] = useState(0);
   const [previewComplete, setPreviewComplete] = useState(false);
-  const [draftSaved, setDraftSaved] = useState(false);
+  const [registrationResult, setRegistrationResult] = useState(null);
   const [loadingDraft, setLoadingDraft] = useState(registrationApiEnabled);
   const [savingDraft, setSavingDraft] = useState(false);
-  const [creatingPayment, setCreatingPayment] = useState(false);
-  const [paymentConfigLoaded, setPaymentConfigLoaded] = useState(!registrationApiEnabled);
-  const [paymentConfig, setPaymentConfig] = useState({ enabled: false, dpEnabled: false });
-  const [paymentType, setPaymentType] = useState('full');
+  const [submittingRegistration, setSubmittingRegistration] = useState(false);
   const [apiError, setApiError] = useState('');
 
   const selectedPackage = umrahPackages.find(item => String(item.id) === form.packageId);
+  const paymentConfirmationMessage = registrationResult ? [
+    'Assalamu’alaikum, saya ingin mengonfirmasi pembayaran pendaftaran.',
+    `Nama: ${form.name}`,
+    `Kode pendaftaran: ${registrationResult.registrationCode}`,
+    `Paket: ${selectedPackage ? formatPackageName(selectedPackage) : '—'}`,
+    `Jumlah jamaah: ${form.travelers}`,
+    `Nominal transfer: ${formatCurrency(registrationResult.amount)}`,
+    '',
+    'Bukti transfer saya lampirkan pada chat ini. Mohon bantu periksa dan konfirmasi pembayaran saya. Terima kasih.'
+  ].join('\n') : '';
 
   useEffect(() => {
     if (!registrationApiEnabled) return undefined;
     const controller = new AbortController();
-
-    const loadPaymentConfig = async () => {
-      try {
-        const response = await fetch('/api/payments/config', {
-          credentials: 'same-origin',
-          signal: controller.signal
-        });
-        const result = await response.json();
-        if (!response.ok) throw new Error(result.error || 'Konfigurasi pembayaran gagal dimuat.');
-        if (!controller.signal.aborted) setPaymentConfig(result);
-      } catch (error) {
-        if (error instanceof Error && error.name === 'AbortError') return;
-        console.error('Unable to load payment configuration:', error);
-        setApiError(error instanceof Error ? error.message : 'Konfigurasi pembayaran gagal dimuat.');
-      } finally {
-        if (!controller.signal.aborted) setPaymentConfigLoaded(true);
-      }
-    };
 
     const loadDraft = async () => {
       try {
@@ -75,8 +72,15 @@ export default function RegistrationForm() {
           phone: registration.phone,
           note: registration.note
         });
-        setDraftSaved(true);
-        setStep(registration.name && registration.phone ? 2 : 1);
+        if (registration.status === 'submitted') {
+          setRegistrationResult({
+            registrationCode: registration.registrationCode,
+            amount: registration.amount
+          });
+          setPreviewComplete(true);
+        } else {
+          setStep(registration.name && registration.phone ? 2 : 1);
+        }
       } catch (error) {
         if (error instanceof Error && error.name === 'AbortError') return;
         console.error('Unable to load registration draft:', error);
@@ -86,7 +90,6 @@ export default function RegistrationForm() {
       }
     };
 
-    void loadPaymentConfig();
     void loadDraft();
     return () => controller.abort();
   }, []);
@@ -109,7 +112,6 @@ export default function RegistrationForm() {
       });
       const result = response.status === 204 ? {} : await response.json();
       if (!response.ok) throw new Error(result.error || 'Pendaftaran gagal disimpan.');
-      setDraftSaved(true);
     } catch (error) {
       console.error('Unable to save registration draft:', error);
       setApiError(error instanceof Error ? error.message : 'Pendaftaran gagal disimpan.');
@@ -121,7 +123,7 @@ export default function RegistrationForm() {
 
   const handleSubmit = async (event) => {
     event.preventDefault();
-    if (savingDraft || creatingPayment || loadingDraft || !paymentConfigLoaded) return;
+    if (savingDraft || submittingRegistration || loadingDraft) return;
     try {
       await saveDraft();
       if (step < steps.length - 1) {
@@ -129,26 +131,29 @@ export default function RegistrationForm() {
         return;
       }
 
-      if (registrationApiEnabled && paymentConfig.enabled) {
-        setCreatingPayment(true);
+      if (registrationApiEnabled) {
+        setSubmittingRegistration(true);
         setApiError('');
-        const response = await fetch('/api/registrations/payment', {
+        const response = await fetch('/api/registrations/submit', {
           method: 'POST',
           credentials: 'same-origin',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ paymentType })
+          headers: { 'Content-Type': 'application/json' }
         });
         const result = await response.json();
-        if (!response.ok) throw new Error(result.error || 'Halaman pembayaran gagal dibuat.');
-        window.location.assign(result.payment.paymentUrl);
-        return;
+        if (!response.ok) throw new Error(result.error || 'Pendaftaran gagal dikirim.');
+        const submittedRegistration = result.registration;
+        if (
+          !submittedRegistration ||
+          typeof submittedRegistration.registrationCode !== 'string' ||
+          !Number.isSafeInteger(submittedRegistration.amount)
+        ) throw new Error('Respons pendaftaran tidak valid. Silakan coba muat ulang halaman.');
+        setRegistrationResult(submittedRegistration);
       }
-
       setPreviewComplete(true);
     } catch (error) {
       setApiError(error instanceof Error ? error.message : 'Proses pendaftaran gagal.');
     } finally {
-      setCreatingPayment(false);
+      setSubmittingRegistration(false);
     }
   };
 
@@ -156,7 +161,7 @@ export default function RegistrationForm() {
     setForm(initialForm);
     setStep(0);
     setPreviewComplete(false);
-    setDraftSaved(false);
+    setRegistrationResult(null);
     setApiError('');
   };
 
@@ -173,13 +178,10 @@ export default function RegistrationForm() {
           <strong>{registrationApiEnabled ? 'Penyimpanan draft aktif' : 'Pratinjau form'}</strong>
           <span>
             {registrationApiEnabled
-              ? 'Draft disimpan ke server setiap kali Anda melanjutkan. Pembayaran belum tersedia.'
+              ? 'Data disimpan saat Anda melanjutkan. Setelah dikirim, Anda akan menerima kode pendaftaran untuk konfirmasi ke admin.'
               : 'Form belum terhubung ke server. Jangan masukkan data pribadi sungguhan.'}
           </span>
         </div>
-        {returnedFromPayment && <div className="registration-payment-return" role="status">
-          Anda kembali dari halaman pembayaran. Status pembayaran akan diperbarui setelah notifikasi resmi gateway diterima.
-        </div>}
       </div>
 
       <div className="registration-card">
@@ -207,13 +209,35 @@ export default function RegistrationForm() {
 
         {loadingDraft ? <div className="registration-preview-result" role="status" aria-live="polite">
           <p>Memeriksa draft pendaftaran…</p>
-        </div> : previewComplete ? <div className="registration-preview-result" role="status" aria-live="polite">
+        </div> : previewComplete ? <div className="registration-preview-result registration-confirmation" role="status" aria-live="polite">
           <CheckCircle2 size={38} aria-hidden="true" />
-          <h3>{draftSaved ? 'Draft pendaftaran tersimpan' : 'Pratinjau selesai'}</h3>
-          <p>{draftSaved
-            ? 'Informasi pendaftaran sudah tersimpan. Pembayaran belum tersedia; invoice belum dibuat.'
-            : 'Data tidak dikirim atau disimpan. Database dan pembayaran akan disambungkan pada tahap berikutnya.'}</p>
-          <button className="button button-outline" type="button" onClick={restartPreview}>Ulangi pratinjau</button>
+          <h3>{registrationResult ? 'Pendaftaran berhasil dikirim' : 'Pratinjau selesai'}</h3>
+          {registrationResult ? <>
+            <p>Catat kode pendaftaran ini. Pembayaran belum terkonfirmasi sampai admin memeriksanya.</p>
+            <dl>
+              <div><dt>Kode pendaftaran</dt><dd>{registrationResult.registrationCode}</dd></div>
+              <div><dt>Paket</dt><dd>{selectedPackage ? formatPackageName(selectedPackage) : '—'}</dd></div>
+              <div><dt>Jumlah jamaah</dt><dd>{form.travelers}</dd></div>
+              <div><dt>Total nominal</dt><dd>{formatCurrency(registrationResult.amount)}</dd></div>
+              <div><dt>Rekening transfer (contoh)</dt><dd>123456789</dd></div>
+              <div><dt>Atas nama (contoh)</dt><dd>Safar Wisata Madina</dd></div>
+            </dl>
+            <p className="registration-dummy-warning" role="note">
+              Nomor rekening di atas hanya contoh/dummy untuk pengujian. Jangan transfer ke rekening tersebut.
+              Tanyakan rekening resmi melalui WhatsApp. Setelah transfer ke rekening resmi, lampirkan foto bukti secara manual di chat; WhatsApp tidak mengirimkan lampiran otomatis dari tombol ini.
+            </p>
+            <a
+              className="button button-primary"
+              href={createWhatsAppHref(content.site.whatsapp, paymentConfirmationMessage)}
+              target="_blank"
+              rel="noreferrer"
+            >
+              Konfirmasi pembayaran ke Admin ({content.site.phoneDisplay})
+            </a>
+          </> : <>
+            <p>Data tidak dikirim atau disimpan. Sambungkan API dan database untuk mendapatkan kode pendaftaran.</p>
+            <button className="button button-outline" type="button" onClick={restartPreview}>Ulangi pratinjau</button>
+          </>}
         </div> : <form className="registration-form" onSubmit={handleSubmit}>
           {step === 0 && <>
             <p className="registration-step-description">Pilih paket yang ingin diikuti dan jumlah jamaah.</p>
@@ -299,42 +323,15 @@ export default function RegistrationForm() {
             <button className="registration-edit-link" type="button" onClick={() => setStep(1)}>Ubah data pendaftar</button>
           </div>}
 
-          {step === 2 && registrationApiEnabled && paymentConfig.enabled && <fieldset className="registration-payment-options">
-            <legend>Pilih pembayaran</legend>
-            {paymentConfig.dpEnabled && <label>
-              <input
-                type="radio"
-                name="paymentType"
-                value="dp"
-                checked={paymentType === 'dp'}
-                onChange={() => setPaymentType('dp')}
-              />
-              <span>Bayar DP</span>
-            </label>}
-            <label>
-              <input
-                type="radio"
-                name="paymentType"
-                value="full"
-                checked={paymentType === 'full'}
-                onChange={() => setPaymentType('full')}
-              />
-              <span>Bayar lunas</span>
-            </label>
-          </fieldset>}
-
-          {step === 2 && registrationApiEnabled && !paymentConfig.enabled && paymentConfigLoaded &&
-            <p className="registration-payment-unavailable">Pembayaran belum dikonfigurasi. Draft tetap dapat disimpan, tetapi belum ada tagihan yang dibuat.</p>}
-
           <div className="registration-form-actions">
             {step > 0 && <button className="button button-outline" type="button" onClick={() => setStep(current => current - 1)}>
               <ArrowLeft size={17} /> Kembali
             </button>}
-            <button className="button button-primary registration-submit" type="submit" disabled={savingDraft || creatingPayment || loadingDraft || !paymentConfigLoaded}>
-              {savingDraft ? 'Menyimpan…' : creatingPayment ? 'Membuka pembayaran…' : step === steps.length - 1
-                ? registrationApiEnabled && paymentConfig.enabled ? 'Lanjut ke pembayaran' : registrationApiEnabled ? 'Simpan draft' : 'Selesaikan pratinjau'
+            <button className="button button-primary registration-submit" type="submit" disabled={savingDraft || submittingRegistration || loadingDraft}>
+              {savingDraft ? 'Menyimpan…' : submittingRegistration ? 'Mengirim pendaftaran…' : step === steps.length - 1
+                ? registrationApiEnabled ? 'Kirim pendaftaran' : 'Selesaikan pratinjau'
                 : 'Selanjutnya'}
-              {!savingDraft && !creatingPayment && step < steps.length - 1 && <ArrowRight size={17} />}
+              {!savingDraft && !submittingRegistration && step < steps.length - 1 && <ArrowRight size={17} />}
             </button>
           </div>
           {apiError && <p className="registration-api-error" role="alert">{apiError}</p>}

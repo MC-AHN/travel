@@ -1,14 +1,18 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import cookie from 'cookie';
 import express from 'express';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { packages } from '../src/data.js';
-import { calculatePaymentAmount, dokuBankVaMethods } from './payments/config.js';
-import { verifyDokuNotification } from './payments/doku.js';
+import { createAdminRouter, readPublicSiteData } from './admin-router.js';
+import { parseJsonValue } from './admin-validation.js';
+import { defaultPackages, defaultSiteContent } from '../src/cms/defaultContent.js';
 
 const draftCookieName = 'safar_registration_draft';
 const draftLifetimeSeconds = 24 * 60 * 60;
-const dokuNotificationPath = '/api/webhooks/doku';
 const umrahPackages = packages.filter(item => item.category === 'Umrah');
+const serverDirectory = fileURLToPath(new URL('.', import.meta.url));
+const defaultMediaDirectory = path.join(serverDirectory, 'uploads');
 
 function hashToken(token) {
   return createHash('sha256').update(token).digest('hex');
@@ -39,10 +43,28 @@ function readDraftToken(request) {
   return token && /^[A-Za-z0-9_-]{43}$/.test(token) ? token : null;
 }
 
-function validateDraft(body) {
+async function validateDraft(body, pool) {
   const packageId = Number(body?.packageId);
-  const packageItem = umrahPackages.find(item => item.id === packageId);
+  let packageItem;
+  try {
+    const [rows] = await pool.execute(
+      'SELECT content_json, is_active FROM site_packages WHERE id = ? LIMIT 1',
+      [packageId]
+    );
+    if (rows.length > 0 && Number(rows[0].is_active) === 1) {
+      packageItem = parseJsonValue(rows[0].content_json);
+    } else if (rows.length === 0) {
+      const [[countRows]] = await pool.execute('SELECT COUNT(*) AS total FROM site_packages');
+      if (Number(countRows.total) === 0) {
+        packageItem = defaultPackages.find(item => item.id === packageId);
+      }
+    }
+  } catch (error) {
+    if (error?.code !== 'ER_NO_SUCH_TABLE') throw error;
+    packageItem = umrahPackages.find(item => item.id === packageId);
+  }
   if (!packageItem) return { error: 'Pilih paket umrah yang tersedia.' };
+  if (packageItem.category !== 'Umrah') return { error: 'Pilih paket umrah yang tersedia.' };
 
   const travelers = Number(body.travelers);
   if (!Number.isSafeInteger(travelers) || travelers < 1 || travelers > 2147483647) {
@@ -65,7 +87,7 @@ function validateDraft(body) {
     return { error: 'Gunakan nomor WhatsApp dengan kode negara, misalnya +6281234567890.' };
   }
 
-  const unitPriceIdr = Number(packageItem.price.replace(/\D/g, ''));
+  const unitPriceIdr = Number(String(packageItem.price ?? '').replace(/\D/g, ''));
   if (!Number.isSafeInteger(unitPriceIdr) || unitPriceIdr < 1) {
     return { error: 'Harga paket belum dapat diproses.' };
   }
@@ -92,37 +114,54 @@ function toPublicDraft(row) {
     travelers: String(row.travelers),
     name: row.registrant_name ?? '',
     phone: row.phone ?? '',
-    note: row.note ?? ''
+    note: row.note ?? '',
+    status: row.status,
+    ...(row.status === 'submitted' ? {
+      registrationCode: row.registration_code ?? row.invoice_number,
+      amount: Number(row.submitted_amount_idr)
+    } : {})
   };
 }
 
 export function createApp({
   pool,
-  dokuClient = null,
-  paymentConfig = null,
-  secureCookies = process.env.NODE_ENV === 'production'
+  secureCookies = process.env.NODE_ENV === 'production',
+  mediaDirectory = defaultMediaDirectory
 }) {
   if (!pool) throw new Error('A database pool is required to create the registration API.');
 
   const app = express();
   app.disable('x-powered-by');
-  app.use(express.json({
-    limit: '16kb',
-    verify: (request, _response, buffer) => {
-      request.rawBody = Buffer.from(buffer);
+  app.use('/api/admin/content', express.json({ limit: '2mb' }));
+  app.use(express.json({ limit: '16kb' }));
+  let registrationCodeColumnExists = false;
+  const hasRegistrationCodeColumn = async () => {
+    if (registrationCodeColumnExists) return true;
+    try {
+      await pool.execute('SELECT registration_code FROM registration_drafts LIMIT 0');
+      registrationCodeColumnExists = true;
+      return true;
+    } catch (error) {
+      if (error?.code === 'ER_BAD_FIELD_ERROR') return false;
+      throw error;
     }
-  }));
+  };
 
   app.get('/api/health', async (_request, response) => {
     await pool.query('SELECT 1');
     response.json({ status: 'ok' });
   });
 
-  app.get('/api/payments/config', (_request, response) => {
-    response.json({
-      enabled: Boolean(paymentConfig?.enabled && dokuClient),
-      dpEnabled: Boolean(paymentConfig?.enabled && dokuClient && paymentConfig.dpEnabled)
-    });
+  app.get('/api/public/site', async (_request, response) => {
+    try {
+      response.json(await readPublicSiteData(pool));
+    } catch (error) {
+      if (error?.code !== 'ER_NO_SUCH_TABLE') throw error;
+      response.json({
+        content: defaultSiteContent,
+        packages: defaultPackages.map((item, index) => ({ ...item, isActive: true, sortOrder: index }))
+      });
+    }
   });
 
   app.get('/api/registrations/draft', async (request, response) => {
@@ -132,10 +171,14 @@ export function createApp({
       return;
     }
 
+    const registrationCodeColumnExists = await hasRegistrationCodeColumn();
+    const registrationCodeField = registrationCodeColumnExists ? 'registration_code,' : '';
     const [rows] = await pool.execute(
-      `SELECT id, package_id, travelers, registrant_name, phone, note
+      `SELECT id, package_id, travelers, registrant_name, phone, note, status,
+              ${registrationCodeField} invoice_number, submitted_amount_idr
        FROM registration_drafts
-       WHERE access_token_hash = ? AND status = 'draft' AND expires_at > UTC_TIMESTAMP()
+       WHERE access_token_hash = ? AND status IN ('draft', 'submitted')
+         AND expires_at > UTC_TIMESTAMP()
        LIMIT 1`,
       [hashToken(token)]
     );
@@ -150,7 +193,7 @@ export function createApp({
   });
 
   app.post('/api/registrations/draft', async (request, response) => {
-    const validation = validateDraft(request.body);
+    const validation = await validateDraft(request.body, pool);
     if (validation.error) {
       response.status(400).json({ error: validation.error });
       return;
@@ -232,31 +275,21 @@ export function createApp({
     response.status(201).json({ registration: { id, ...toDraftResponse(draft) } });
   });
 
-  app.post('/api/registrations/payment', async (request, response) => {
-    if (!paymentConfig?.enabled || !dokuClient) {
-      response.status(503).json({
-        error: 'Pembayaran belum dikonfigurasi.',
-        missing: paymentConfig?.missingGateway ?? ['DOKU_CLIENT_ID', 'DOKU_SECRET_KEY', 'PUBLIC_APP_URL']
-      });
-      return;
-    }
-
-    const paymentType = request.body?.paymentType;
-    if (paymentType !== 'dp' && paymentType !== 'full') {
-      response.status(400).json({ error: 'Pilih pembayaran DP atau lunas.' });
-      return;
-    }
-
+  app.post('/api/registrations/submit', async (request, response) => {
     const token = readDraftToken(request);
     if (!token) {
       response.status(404).json({ error: 'Draft pendaftaran tidak ditemukan.' });
       return;
     }
 
+    const registrationCodeColumnExists = await hasRegistrationCodeColumn();
+    const registrationCodeField = registrationCodeColumnExists ? 'registration_code,' : '';
     const [rows] = await pool.execute(
-      `SELECT id, unit_price_idr, travelers, registrant_name, phone
+      `SELECT id, unit_price_idr, travelers, registrant_name, phone, status,
+              ${registrationCodeField} invoice_number, submitted_amount_idr
        FROM registration_drafts
-       WHERE access_token_hash = ? AND status = 'draft' AND expires_at > UTC_TIMESTAMP()
+       WHERE access_token_hash = ? AND status IN ('draft', 'submitted')
+         AND expires_at > UTC_TIMESTAMP()
        LIMIT 1`,
       [hashToken(token)]
     );
@@ -265,160 +298,58 @@ export function createApp({
       response.status(404).json({ error: 'Draft pendaftaran tidak ditemukan atau sudah kedaluwarsa.' });
       return;
     }
-    if (!draft.registrant_name || !draft.phone) {
-      response.status(400).json({ error: 'Lengkapi nama pendaftar dan nomor WhatsApp sebelum membayar.' });
-      return;
-    }
-
-    const totalAmount = Number(draft.unit_price_idr) * Number(draft.travelers);
-    let amount;
-    try {
-      amount = calculatePaymentAmount({
-        paymentType,
-        totalAmount,
-        travelers: Number(draft.travelers),
-        dpPolicy: paymentConfig.dpPolicy,
-        dpValue: paymentConfig.dpValue
-      });
-    } catch (error) {
-      const isUnconfiguredDp = paymentType === 'dp' && !paymentConfig.dpEnabled;
-      response.status(isUnconfiguredDp ? 503 : 400).json({
-        error: isUnconfiguredDp ? 'Aturan nominal DP belum dikonfigurasi.' : error.message,
-        ...(isUnconfiguredDp ? { missing: paymentConfig.missingDp } : {})
-      });
-      return;
-    }
-
-    const [existingRows] = await pool.execute(
-      `SELECT invoice_number, amount_idr, payment_url
-       FROM registration_payments
-       WHERE registration_draft_id = ? AND payment_type = ? AND status = 'pending'
-         AND payment_url IS NOT NULL
-       ORDER BY created_at DESC
-       LIMIT 1`,
-      [draft.id, paymentType]
-    );
-    const existing = existingRows[0];
-    if (existing && Number(existing.amount_idr) === amount) {
+    if (draft.status === 'submitted') {
       response.json({
-        payment: {
-          invoiceNumber: existing.invoice_number,
-          amount,
-          status: 'pending',
-          paymentUrl: existing.payment_url
+        registration: {
+          registrationCode: draft.registration_code ?? draft.invoice_number,
+          amount: Number(draft.submitted_amount_idr),
+          status: 'submitted'
         }
       });
       return;
     }
-
-    const paymentId = randomUUID();
-    const invoiceNumber = `SAFAR-${Date.now()}-${randomBytes(3).toString('hex')}`;
-    await pool.execute(
-      `INSERT INTO registration_payments
-         (id, registration_draft_id, invoice_number, payment_type, amount_idr, status, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, 'pending', UTC_TIMESTAMP(), UTC_TIMESTAMP())`,
-      [paymentId, draft.id, invoiceNumber, paymentType, amount]
-    );
-
-    let checkout;
-    try {
-      checkout = await dokuClient.createCheckout({
-        amount,
-        invoiceNumber,
-        callbackUrl: paymentConfig.callbackUrl,
-        paymentMethodTypes: paymentConfig.paymentMethodTypes ?? dokuBankVaMethods,
-        customer: {
-          name: draft.registrant_name,
-          phone: draft.phone
-        }
-      });
-    } catch (error) {
-      await pool.execute(
-        `UPDATE registration_payments
-         SET status = 'failed', updated_at = UTC_TIMESTAMP()
-         WHERE id = ? AND status = 'pending'`,
-        [paymentId]
-      );
-      console.error('Unable to create DOKU checkout:', error);
-      response.status(502).json({ error: 'Halaman pembayaran belum dapat dibuat. Silakan coba lagi.' });
+    if (!draft.registrant_name || !draft.phone) {
+      response.status(400).json({ error: 'Lengkapi nama pendaftar dan nomor WhatsApp sebelum mengirim pendaftaran.' });
       return;
     }
 
-    await pool.execute(
-      `UPDATE registration_payments
-       SET doku_request_id = ?, payment_url = ?, updated_at = UTC_TIMESTAMP()
-       WHERE id = ? AND status = 'pending'`,
-      [checkout.requestId, checkout.paymentUrl, paymentId]
+    const amount = Number(draft.unit_price_idr) * Number(draft.travelers);
+    if (!Number.isSafeInteger(amount) || amount < 1 || amount > 999_999_999_999) {
+      response.status(400).json({ error: 'Total harga pendaftaran tidak valid.' });
+      return;
+    }
+
+    const registrationCode = `SWM-${Date.now()}-${randomBytes(4).toString('hex').toUpperCase()}`;
+    const codeColumn = registrationCodeColumnExists ? 'registration_code' : 'invoice_number';
+    const [updateResult] = await pool.execute(
+      `UPDATE registration_drafts
+       SET status = 'submitted', ${codeColumn} = ?, submitted_amount_idr = ?,
+           updated_at = UTC_TIMESTAMP()
+       WHERE id = ? AND access_token_hash = ? AND status = 'draft'
+         AND expires_at > UTC_TIMESTAMP()`,
+      [registrationCode, amount, draft.id, hashToken(token)]
     );
+
+    if (updateResult.affectedRows !== 1) {
+      response.status(409).json({ error: 'Pendaftaran sedang diproses. Muat ulang halaman untuk melihat statusnya.' });
+      return;
+    }
 
     response.status(201).json({
-      payment: {
-        invoiceNumber,
+      registration: {
+        registrationCode,
         amount,
-        status: 'pending',
-        paymentUrl: checkout.paymentUrl
+        status: 'submitted'
       }
     });
   });
 
-  app.post(dokuNotificationPath, async (request, response) => {
-    if (!paymentConfig?.clientId || !paymentConfig?.secretKey) {
-      response.sendStatus(503);
-      return;
-    }
-
-    const validSignature = verifyDokuNotification({
-      headers: request.headers,
-      rawBody: request.rawBody,
-      secretKey: paymentConfig.secretKey,
-      expectedClientId: paymentConfig.clientId,
-      requestTarget: dokuNotificationPath
-    });
-    if (!validSignature) {
-      response.status(403).json({ error: 'Signature not valid.' });
-      return;
-    }
-
-    const notification = request.body;
-    if (notification?.transaction?.status !== 'SUCCESS') {
-      response.sendStatus(200);
-      return;
-    }
-
-    const invoiceNumber = notification?.order?.invoice_number;
-    const amount = Number(notification?.order?.amount);
-    if (typeof invoiceNumber !== 'string' || !Number.isSafeInteger(amount) || amount < 1) {
-      response.status(400).json({ error: 'Notifikasi pembayaran tidak valid.' });
-      return;
-    }
-
-    const [rows] = await pool.execute(
-      `SELECT id, amount_idr, status
-       FROM registration_payments
-       WHERE invoice_number = ?
-       LIMIT 1`,
-      [invoiceNumber]
-    );
-    const payment = rows[0];
-    if (!payment) {
-      response.status(404).json({ error: 'Invoice pembayaran tidak ditemukan.' });
-      return;
-    }
-    if (Number(payment.amount_idr) !== amount) {
-      response.status(400).json({ error: 'Nominal notifikasi tidak sesuai dengan invoice.' });
-      return;
-    }
-
-    if (payment.status === 'pending') {
-      await pool.execute(
-        `UPDATE registration_payments
-         SET status = 'paid', paid_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP()
-         WHERE id = ? AND status = 'pending'`,
-        [payment.id]
-      );
-    }
-    response.sendStatus(200);
-  });
+  app.use('/api/admin', createAdminRouter({ pool, mediaDirectory, secureCookies }));
+  app.use('/api/uploads', express.static(mediaDirectory, {
+    index: false,
+    maxAge: '1y',
+    immutable: true
+  }));
 
   app.use('/api', (_request, response) => {
     response.status(404).json({ error: 'API route not found' });

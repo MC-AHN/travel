@@ -44,11 +44,15 @@
 .registration-preview-result h3{margin:0;color:var(--brand-navy);font-family:'Playfair Display',serif;font-size:25px;font-weight:500}
 .registration-preview-result p{max-width:440px;margin:0 0 8px;font-size:14px;line-height:1.7}
 .registration-api-error{margin:0;color:#a52a2a;font-size:14px;line-height:1.6}
-.registration-payment-options{display:grid;gap:12px;margin:0;padding:16px;border:1px solid #dce8f0}
-.registration-payment-options legend{padding:0 6px;color:var(--brand-navy);font-size:14px;font-weight:700}
-.registration-payment-options label{display:flex;align-items:center;gap:10px;color:#344553;font-size:14px;cursor:pointer}
-.registration-payment-options input{accent-color:var(--brand-navy)}
-.registration-payment-return,.registration-payment-unavailable{margin:18px 0 0;padding:13px 15px;border-left:3px solid var(--brand-gold);background:rgba(255,255,255,.72);color:#536575;font-size:14px;line-height:1.7}
+.registration-confirmation{justify-items:stretch;text-align:left}
+.registration-confirmation>svg,.registration-confirmation>h3{justify-self:center;text-align:center}
+.registration-confirmation>dl{display:grid;width:100%;margin:4px 0;border:1px solid #dce8f0}
+.registration-confirmation>dl>div{display:flex;justify-content:space-between;gap:18px;padding:12px 14px;border-bottom:1px solid #e8e6de}
+.registration-confirmation>dl>div:last-child{border-bottom:0}
+.registration-confirmation dt{color:#718079;font-size:14px}
+.registration-confirmation dd{margin:0;color:var(--brand-navy);font-size:14px;font-weight:700;text-align:right;overflow-wrap:anywhere}
+.registration-confirmation .registration-dummy-warning{max-width:none;margin:0;padding:13px 15px;border-left:3px solid #b34032;background:#fff2ef;color:#79332b}
+.registration-confirmation>.button{justify-self:center}
 .package-registration-cta{display:flex;align-items:center;justify-content:space-between;gap:24px;margin-top:30px;padding:24px 28px;background:#fff;border:1px solid #dce8f0}
 .package-registration-cta>div{display:grid;gap:6px}
 .package-registration-cta strong{color:var(--brand-navy);font-family:'Playfair Display',serif;font-size:21px;font-weight:500}

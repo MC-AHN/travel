@@ -1,12 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowDown, ArrowRight, Check, ChevronDown, Clock3, Compass, Headphones, MapPin, Menu, Plane, ShieldCheck, Star, Users, X, CalendarDays, BookOpen, Building2, CircleHelp, Globe2, HeartHandshake, Hotel, Luggage, MessageCircle, PlaneTakeoff, Wallet, MapPinned, BadgeCheck, ChevronRight, FileText, Landmark, CircleCheck, Info, Plus, Minus } from 'lucide-react';
-
-const heroVideos = [
-  ['hero-pembimbing', 'gallery-hero-pembimbing'],
-  ['whatsapp-2026-10-27-102806-pembimbing-migdad', 'gallery-whatsapp-2026-10-27-102806-pembimbing-migdad'],
-  ['hero-ibadah', 'hero-ibadah-poster'],
-  ['hero-madinah', 'hero-madinah-poster']
-];
+import { useSiteContent } from '../../cms/SiteContentContext.jsx';
+import { resolveMedia } from '../../cms/media.js';
 
 function getVisibleVideoCount(width) {
   if (width < 761) return 1;
@@ -16,6 +11,8 @@ function getVisibleVideoCount(width) {
 }
 
 export default function Hero() {
+  const { content } = useSiteContent();
+  const hero = content.hero;
   const videoRefs = useRef([]);
   const [visibleVideoCount, setVisibleVideoCount] = useState(() => getVisibleVideoCount(window.innerWidth));
 
@@ -70,27 +67,27 @@ export default function Hero() {
 
   return <section className="hero" id="beranda">
     <div className="hero-video-wall" aria-hidden="true">
-      {heroVideos.slice(0, visibleVideoCount).map(([video, poster], index) => <video
-        key={video}
+      {hero.videos.slice(0, visibleVideoCount).map((item, index) => <video
+        key={item.video}
         ref={element => { videoRefs.current[index] = element; }}
         className="hero-video"
         muted
         loop
         playsInline
         preload="none"
-        poster={`/assets/videos/${poster}.webp`}
+        poster={resolveMedia(item.poster, 'videos', 'webp')}
         tabIndex={-1}>
-        <source src={`/assets/videos/${video}.mp4`} type="video/mp4" />
+        <source src={resolveMedia(item.video, 'videos', 'mp4')} type="video/mp4" />
       </video>)}
     </div>
     <div className="hero-shade" />
     <div className="hero-content container">
-      <div className="eyebrow light"><span /> TEMAN PERJALANAN IBADAH ANDA</div>
-      <h1>Umroh mudah,<br /><em>hati lebih tenang.</em></h1>
-      <p>Persiapkan perjalanan menuju Tanah Suci bersama tim yang mendampingi Anda dari proses pendaftaran hingga kembali ke rumah.</p>
-      <div className="hero-actions"><a className="button button-gold" href="#paket">Jelajahi Paket <ArrowRight size={17} /></a><a className="text-link light-link" href="#tentang">Kenali Safar Wisata Madina <ArrowDown size={16} /></a></div>
-      <div className="hero-note"><span className="hero-note-icon"><ShieldCheck size={19} /></span><span><strong>Mendampingi setiap langkah</strong><small>Informasi jelas, layanan terarah</small></span></div>
+      <div className="eyebrow light"><span /> {hero.eyebrow}</div>
+      <h1>{hero.title.split('\n')[0]}<br /><em>{hero.title.split('\n').slice(1).join(' ')}</em></h1>
+      <p>{hero.description}</p>
+      <div className="hero-actions"><a className="button button-gold" href="#paket">{hero.primaryLabel} <ArrowRight size={17} /></a><a className="text-link light-link" href="#tentang">{hero.secondaryLabel} <ArrowDown size={16} /></a></div>
+      <div className="hero-note"><span className="hero-note-icon"><ShieldCheck size={19} /></span><span><strong>{hero.noteTitle}</strong><small>{hero.noteDescription}</small></span></div>
     </div>
-    <div className="hero-bottom container"><span>PERJALANAN PENUH MAKNA</span><span>MAKKAH · MADINAH · DUNIA</span></div>
+    <div className="hero-bottom container"><span>{hero.bottomLeft}</span><span>{hero.bottomRight}</span></div>
   </section>;
 }

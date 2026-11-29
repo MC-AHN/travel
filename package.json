@@ -13,7 +13,10 @@
     "prestart": "npm run build",
     "start": "node server/start.js",
     "preview": "vite preview",
-    "test": "node --test"
+    "test": "node --test",
+    "db:seed": "node server/seed.js",
+    "admin:create": "node server/admin-cli.js create",
+    "admin:reset": "node server/admin-cli.js reset"
   },
   "dependencies": {
     "@vitejs/plugin-react": "latest",

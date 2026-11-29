@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Headset, Volume2, VolumeX } from 'lucide-react';
-import { getSiteBasePath, isGalleryPage, isRegistrationPage, WA_NUMBER } from './components/ui/common.jsx';
+import { createWhatsAppHref, getSiteBasePath, isGalleryPage, isRegistrationPage } from './components/ui/common.jsx';
 import Navbar from './components/layout/Navbar.jsx';
 import Footer from './components/layout/Footer.jsx';
 import GalleryPage from './components/pages/GalleryPage.jsx';
@@ -21,6 +21,8 @@ import Testimonials from './components/sections/Testimonials.jsx';
 import Articles from './components/sections/Articles.jsx';
 import FAQ from './components/sections/FAQ.jsx';
 import ContactBanner from './components/sections/ContactBanner.jsx';
+import AdminPage from './components/pages/AdminPage.jsx';
+import { SiteContentProvider, useSiteContent } from './cms/SiteContentContext.jsx';
 
 function shouldShowWelcomePoster() {
   try {
@@ -39,7 +41,8 @@ function rememberWelcomePosterDismissal() {
   }
 }
 
-export default function App() {
+function PublicApp() {
+  const { content } = useSiteContent();
   const [musicPlaying, setMusicPlaying] = useState(false);
   const [musicMuted, setMusicMuted] = useState(false);
   const [musicError, setMusicError] = useState(false);
@@ -167,10 +170,10 @@ export default function App() {
           <span aria-hidden="true">×</span>
         </button>
         <img
-          src="/assets/packages/umrah-full-ramadhan-lampung-2027-30-hari-rp39-juta.jpeg"
-          alt="Poster paket Umrah Full Ramadan"
+          src={content.welcomePoster.image}
+          alt={content.welcomePoster.alt}
         />
-        <p id="welcome-poster-hint">Tutup poster untuk memutar musik latar.</p>
+        <p id="welcome-poster-hint">{content.welcomePoster.message}</p>
       </section>
     </div>}
     <audio
@@ -181,7 +184,7 @@ export default function App() {
       onPause={() => setMusicPlaying(false)}
       onError={() => { setMusicPlaying(false); setMusicError(true); console.error('Unable to load background music.'); }}
     >
-      <source src="/assets/audio/sad-piano-emotional-rain-story-575883.mp3" type="audio/mpeg" />
+      <source src={content.site.backgroundMusic} type="audio/mpeg" />
     </audio>
     <button
       className="background-music-toggle"
@@ -192,6 +195,17 @@ export default function App() {
     >
       {musicPlaying && !musicMuted ? <Volume2 size={19} /> : <VolumeX size={19} />}
     </button>
-    <a className="floating-wa" href={`https://wa.me/${WA_NUMBER}`} target="_blank" rel="noreferrer" aria-label="Chat WhatsApp"><Headset size={21}/><span>Butuh bantuan?</span></a>
+    <a
+      className="floating-wa"
+      href={createWhatsAppHref(content.site.whatsapp, 'Assalamu’alaikum, saya membutuhkan bantuan terkait layanan Safar Wisata Madina. Mohon dibantu.')}
+      target="_blank"
+      rel="noreferrer"
+      aria-label="Chat WhatsApp untuk meminta bantuan"
+    ><Headset size={21}/><span>Butuh bantuan?</span></a>
   </>;
+}
+
+export default function App() {
+  if (window.location.pathname.startsWith('/admin')) return <AdminPage />;
+  return <SiteContentProvider><PublicApp /></SiteContentProvider>;
 }

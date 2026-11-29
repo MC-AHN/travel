@@ -1,6 +1,6 @@
 # Alfajr × Jejak Imani × Ghufran — Homepage Design Prototype
 
-Frontend prototype using React + Vite + CSS. The direction combines a premium, photo-led travel design with clear, structured package information and an editorial style that balances text, imagery, timelines, comparison cards, FAQs, and practical guidance.
+React + Vite frontend with an Express/MySQL registration API and an admin CRM/CMS scaffold. The website combines photo-led travel design with structured package information, editorial content, registration, and admin-managed copy and media.
 
 This is a design prototype/reconstruction, not the original source code of the referenced websites and not affiliated with them. It uses dummy/sample content for layout exploration.
 
@@ -26,8 +26,35 @@ The Node.js API uses MySQL/MariaDB. Create a local database, copy `.env.example`
 
 ```bash
 mysql -h 127.0.0.1 -u safar_app -p safar_registration < server/migrations/001_create_registration_drafts.sql
-mysql -h 127.0.0.1 -u safar_app -p safar_registration < server/migrations/002_create_registration_payments.sql
+mysql -h 127.0.0.1 -u safar_app -p safar_registration < server/migrations/003_finalize_registration_submissions.sql
+mysql -h 127.0.0.1 -u safar_app -p safar_registration < server/migrations/004_create_admin_cms.sql
+npm run db:seed
+npm run admin:create
 ```
+
+The CRM/CMS migration has not been applied automatically. Run it only after backing up the database and confirming the schema. `npm run db:seed` inserts the bundled site content and sample packages without overwriting existing rows. Create one admin account interactively with a password of at least 12 characters; use `npm run admin:reset -- <username>` if that password needs to be changed. Do not put an admin password in `.env` or source code.
+
+To completely reset a **local development database only**, connect to your local MariaDB/MySQL as a database administrator and recreate `safar_registration`:
+
+```sql
+DROP DATABASE IF EXISTS safar_registration;
+CREATE DATABASE safar_registration
+  CHARACTER SET utf8mb4
+  COLLATE utf8mb4_unicode_ci;
+```
+
+This permanently removes every table and row in that database, including old payment tables. Do not run it against a hosted/production database. Then apply the schema and local seed data from the repository root:
+
+```bash
+mysql -h 127.0.0.1 -u safar_app -p safar_registration < server/migrations/001_create_registration_drafts.sql
+mysql -h 127.0.0.1 -u safar_app -p safar_registration < server/migrations/003_finalize_registration_submissions.sql
+mysql -h 127.0.0.1 -u safar_app -p safar_registration < server/migrations/004_create_admin_cms.sql
+npm run db:seed
+mysql -h 127.0.0.1 -u safar_app -p safar_registration < server/scripts/seed-local-registrations.sql
+npm run admin:create
+```
+
+Use the local DB username configured in `.env` if it is not `safar_app`. `server/scripts/seed-local-registrations.sql` adds three clearly marked fake registrations for dashboard testing; it does not create an admin login or represent real customers. To verify, run `SHOW TABLES;` and check `SELECT registration_code, registrant_name, payment_status FROM registration_drafts;` in the `safar_registration` database.
 
 For frontend hot reload during development, start the API and frontend in separate terminals:
 
@@ -36,7 +63,9 @@ npm run dev:api
 npm run dev
 ```
 
-Vite proxies `/api` requests to the local API server. The API supports saving and restoring a registration draft with a 24-hour, HttpOnly cookie, creating DOKU Checkout sessions, and applying signed successful-payment notifications idempotently. Enable persistence in a local `.env` with `VITE_REGISTRATION_API_ENABLED=true` to test the form.
+Vite proxies `/api` requests to the local API server. The API saves and restores a registration draft with a 24-hour, HttpOnly cookie. When submitted, each registration receives a unique registration code and a server-calculated total. Admins can search and export registrations, edit contact/package information, set a manual payment status, and save a private Google Drive proof link. Lunas status requires a valid Drive link. Payment is not automatically verified.
+
+The admin dashboard is available at `/admin`. It also includes package management, a structured editor for website copy and section items, and uploads for public images, MP4 video, and MP3 audio. Public media is stored under `server/uploads`; back up that directory together with the database. Keep transfer evidence in a private Google Drive folder and share it only with admin accounts. The embedded preview may ask the admin to sign in to Google.
 
 To test the complete site locally on a single server, set `VITE_REGISTRATION_API_ENABLED=true` in `.env`, then run:
 
@@ -46,9 +75,7 @@ npm start
 
 `npm start` automatically builds the frontend, sets production mode, and starts one Node.js server that serves both `dist/` and `/api` from the same origin. Open the URL printed by the server (by default `http://localhost:3001/`). On the Node.js host, configure the same production environment and use `server/index.js` as the startup file.
 
-Set DOKU credentials only in the server environment. `DOKU_MODE` defaults to `sandbox`; leave `PUBLIC_APP_URL` empty during local draft/database work. DOKU payments stay disabled until it is set to the public HTTPS site origin. An invalid or missing URL does not prevent the local draft API from starting. DOKU checkout is restricted to bank Virtual Accounts only; cards, e-wallets, QRIS, and minimarket channels are excluded. The default list contains the documented bank VA methods. If DOKU has activated only some channels for the merchant account, set `DOKU_PAYMENT_METHOD_TYPES` to a comma-separated subset of those bank VA codes. Configure the DOKU Back Office notification URL as `https://<your-domain>/api/webhooks/doku` after the API is publicly deployed. Full payment can be enabled before the DP rule is decided; DP checkout remains unavailable until both `PAYMENT_DP_POLICY` (`percentage` or `fixed_per_traveler`) and `PAYMENT_DP_VALUE` are set. No payment setup is enabled by the example environment.
-
-Payment endpoints are now available, but the live MySQL schema, DOKU merchant account, and real sandbox-to-production flow still need testing. Admin notifications and the admin dashboard are not implemented yet.
+The confirmation page currently displays a dummy account number (`123456789`) for testing only and explicitly tells users not to transfer to it. Replace it with company-approved bank details before accepting real registrations. Users can contact the existing company WhatsApp number to confirm the official account and send proof of transfer. Payment status is not automatically verified; the admin must confirm it manually.
 
 ## Deploy to Vercel
 
@@ -86,11 +113,12 @@ To deploy the frontend to Vercel, import this Git repository and use the reposit
 - Confirm package dates, prices, hotels, inclusions, and exclusions against current company-approved materials before publishing.
 - Replace sample testimonials with verified and approved jamaah feedback.
 - Confirm the editorial vision wording and verify the PPIU licensing timeline against company-approved documents before publishing.
-- Verify the WhatsApp number in `src/App.jsx` and change `WA_NUMBER` if needed.
+- Verify the company WhatsApp number and contact details in the admin content editor or `src/cms/defaultContent.js`.
 - Replace remaining remote Unsplash images with approved company-owned/licensed assets.
-- Add separate routes and backend integrations if needed. This prototype is primarily a homepage design, not a booking/payment system.
+- Apply and verify the CRM migration, seed the site content, and create the admin account before deploying the dashboard.
+- Replace the dummy bank details shown after registration with company-approved instructions before accepting real registrations.
 
-The prototype uses external image URLs and Google Fonts, so those assets require an internet connection.
+Some bundled sample images use external URLs and Google Fonts, so those assets require an internet connection. Payment is handled manually; no payment gateway or automatic verification is included.
 
 ## Deploy to GitHub Pages
 

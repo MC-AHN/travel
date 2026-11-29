@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowRight, X } from 'lucide-react';
 import { SectionHeading, WhatsAppLink } from '../ui/common.jsx';
-import { packages } from '../../data.js';
+import { useSiteContent } from '../../cms/SiteContentContext.jsx';
 
 function PackageCard({ item, onSelect }) {
   return <article className="package-card">
@@ -87,7 +87,9 @@ function PackageInfoModal({ item, onClose }) {
         {item.contact && <p className="package-info-contact">Nomor info pada poster: <strong>{item.contact}</strong></p>}
         <WhatsAppLink
           className="button button-primary"
-          message={`Assalamu’alaikum, saya ingin menanyakan ${item.category === 'Hotel' ? 'booking hotel' : 'detail paket'} ${item.title}.`}
+          message={item.category === 'Hotel'
+            ? `Assalamu’alaikum, saya ingin menanyakan ketersediaan booking hotel ${item.title}. Mohon info periode, harga, fasilitas, dan prosedur booking.`
+            : `Assalamu’alaikum, saya ingin menanyakan detail paket ${item.category} ${item.title}. Mohon info jadwal terbaru, harga, fasilitas, dan cara pendaftarannya.`}
         >
           Tanyakan ketersediaan
         </WhatsAppLink>
@@ -97,6 +99,8 @@ function PackageInfoModal({ item, onClose }) {
 }
 
 export default function Packages() {
+  const { content, packages } = useSiteContent();
+  const section = content.packagesSection;
   const [filter, setFilter] = useState('Semua');
   const [selectedPackage, setSelectedPackage] = useState(null);
   const carouselRef = useRef(null);
@@ -204,7 +208,7 @@ export default function Packages() {
 
   const renderCards = (copy) => visible.map(item => <PackageCard item={item} key={`${copy}-${item.id}`} onSelect={setSelectedPackage} />);
   return <section className={`section packages-section${packageLayoutClass}`} id="paket"><div className="container packages-container">
-    <div className="packages-top"><SectionHeading eyebrow="PAKET & BOOKING HOTEL" title={<>Pilih paket atau hotel<br /><em>untuk perjalanan Anda.</em></>} text="Jelajahi paket umrah dan pilihan hotel di Makkah serta Madinah, lalu konsultasikan detailnya kepada tim kami." /><div className="packages-tools"><div className="filter-tabs" role="tablist" aria-label="Filter paket dan hotel">{filters.map(f => <button key={f} type="button" className={filter === f ? 'filter active' : 'filter'} onClick={() => setFilter(f)} role="tab" aria-selected={filter === f}>{f}</button>)}</div></div></div>
+    <div className="packages-top"><SectionHeading eyebrow={section.eyebrow} title={<>{section.title.split('\n')[0]}<br /><em>{section.title.split('\n').slice(1).join(' ')}</em></>} text={section.description} /><div className="packages-tools"><div className="filter-tabs" role="tablist" aria-label="Filter paket dan hotel">{filters.map(f => <button key={f} type="button" className={filter === f ? 'filter active' : ''} onClick={() => setFilter(f)} role="tab" aria-selected={filter === f}>{f}</button>)}</div></div></div>
     <div className="package-carousel" ref={carouselRef} onScroll={handleCarouselScroll} aria-label="Daftar paket perjalanan">
       {visible.length < 3 ? renderCards('actual') : Array.from({ length: 7 }, (_, copy) => renderCards(copy))}
     </div>
@@ -212,12 +216,12 @@ export default function Packages() {
     <div className="package-carousel-hint"><span>GESER UNTUK MELIHAT PAKET LAINNYA</span><span className="package-carousel-line" /></div>
     <div className="package-registration-cta">
       <div>
-        <strong>Tertarik mendaftar paket umrah?</strong>
-        <span>Isi formulir pendaftaran secara bertahap.</span>
+        <strong>{section.registrationTitle}</strong>
+        <span>{section.registrationDescription}</span>
       </div>
       <a className="button button-primary" href="#daftar">Mulai pendaftaran <ArrowRight size={17} /></a>
     </div>
     {selectedPackage && <PackageInfoModal item={selectedPackage} onClose={() => setSelectedPackage(null)} />}
-    <p className="disclaimer">Informasi paket dan hotel dirangkum dari materi yang tersedia. Konfirmasikan jadwal, harga beserta mata uang dan satuannya, fasilitas, serta ketersediaan kepada tim Safar Wisata Madina sebelum mendaftar.</p>
+    <p className="disclaimer">{section.disclaimer}</p>
   </div></section>;
 }

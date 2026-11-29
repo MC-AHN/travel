@@ -1,50 +1,26 @@
 import React from 'react';
 import { ArrowRight } from 'lucide-react';
 import { getGalleryHref } from '../ui/common.jsx';
-
-const moments = [
-  {
-    className: 'destination-large',
-    image: '/assets/destination/jamaah-madinah.webp',
-    alt: 'Jamaah Safar Wisata Madina berjalan menuju Masjid Nabawi',
-    number: '01',
-    title: 'Jamaah',
-    description: 'Bersama menuju Baitullah'
-  },
-  {
-    className: 'destination-small',
-    image: '/assets/destination/pendampingan-pembimbing.webp',
-    alt: 'Pembimbing Safar Wisata Madina mendampingi jamaah',
-    number: '02',
-    title: 'Pendampingan',
-    description: 'Menemani setiap langkah'
-  },
-  {
-    className: 'destination-small destination-ibadah',
-    image: '/assets/destination/kegiatan-ibadah.webp',
-    alt: 'Jamaah berdoa bersama dalam kegiatan ibadah',
-    number: '03',
-    title: 'Momen ibadah',
-    description: 'Perjalanan yang penuh makna'
-  }
-];
+import { useSiteContent } from '../../cms/SiteContentContext.jsx';
 
 export default function DestinationMosaic() {
+  const { content } = useSiteContent();
+  const destination = content.destination;
   return <section className="destination-section" id="destinasi">
     <div className="container destination-inner">
       <div className="destination-heading">
-        <div className="eyebrow light"><span /> PERJALANAN BERSAMA SAFAR</div>
-        <h2>Setiap Langkah Menuju <em>Baitullah, Ada Kami yang Mendampingi.</em></h2>
-        <p>Lihat dokumentasi kebersamaan jamaah, pendampingan, dan momen ibadah dalam perjalanan bersama Safar Wisata Madina.</p>
+        <div className="eyebrow light"><span /> {destination.eyebrow}</div>
+        <h2>{destination.title}</h2>
+        <p>{destination.description}</p>
         <a className="button button-gold" href={getGalleryHref()}>Lihat Galeri <ArrowRight size={16} /></a>
       </div>
       <div className="destination-collage">
-        {moments.map(({ className, image, alt, number, title, description }) => <figure className={className} key={number}>
-          <img src={image} alt={alt} loading="lazy" decoding="async" />
+        {destination.items.map((item, index) => <figure className={index === 0 ? 'destination-large' : `destination-small${index === 2 ? ' destination-ibadah' : ''}`} key={`${item.title}-${index}`}>
+          <img src={item.image} alt={item.alt} loading="lazy" decoding="async" />
           <figcaption>
-            <span>{number}</span>
-            <strong>{title}</strong>
-            <small>{description}</small>
+            <span>{String(index + 1).padStart(2, '0')}</span>
+            <strong>{item.title}</strong>
+            <small>{item.description}</small>
           </figcaption>
         </figure>)}
       </div>

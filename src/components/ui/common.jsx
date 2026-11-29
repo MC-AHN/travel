@@ -1,5 +1,6 @@
 import React from 'react';
 import { ArrowRight } from 'lucide-react';
+import { useSiteContent } from '../../cms/SiteContentContext.jsx';
 
 export const WA_NUMBER = '6282375101979';
 
@@ -31,9 +32,13 @@ export function getSectionHref(section) {
   return `#${section}`;
 }
 
-export function WhatsAppLink({ children = 'Konsultasi via WhatsApp', className = 'button button-primary', showArrow = true, message = 'Assalamu’alaikum, saya ingin bertanya tentang paket perjalanan Safar Wisata Madina.' }) {
-  const encodedMessage = encodeURIComponent(message);
-  return <a className={className} href={`https://wa.me/${WA_NUMBER}?text=${encodedMessage}`} target="_blank" rel="noreferrer">{children}{showArrow && <ArrowRight size={17} />}</a>;
+export function createWhatsAppHref(phone, message) {
+  return `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;
+}
+
+export function WhatsAppLink({ children = 'Konsultasi via WhatsApp', className = 'button button-primary', showArrow = true, message = 'Assalamu’alaikum, saya ingin berkonsultasi tentang layanan Safar Wisata Madina. Mohon dibantu.' }) {
+  const { content } = useSiteContent();
+  return <a className={className} href={createWhatsAppHref(content.site.whatsapp, message)} target="_blank" rel="noreferrer">{children}{showArrow && <ArrowRight size={17} />}</a>;
 }
 
 export function SectionHeading({ eyebrow, title, text, center = false }) {

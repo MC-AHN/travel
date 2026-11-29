@@ -1,16 +1,18 @@
 import React, { useState } from 'react';
 import { Star } from 'lucide-react';
-import { testimonials } from '../../data.js';
+import { useSiteContent } from '../../cms/SiteContentContext.jsx';
 
 export default function Testimonials() {
+  const { content } = useSiteContent();
+  const { testimonials } = content;
   const [active, setActive] = useState(0);
-  const item = testimonials[active];
+  const item = testimonials.items[active];
 
   return <section className="testimonial-section"><div className="container testimonial-grid">
     <div className="testimonial-intro">
-      <div className="eyebrow light"><span /> CERITA JAMAAH</div>
-      <h2>Setiap perjalanan<br /><em>punya cerita.</em></h2>
-      <p>Pengalaman jamaah dapat membantu Anda memahami gambaran layanan. Hubungi tim untuk informasi yang sesuai dengan rencana Anda.</p>
+      <div className="eyebrow light"><span /> {testimonials.eyebrow}</div>
+      <h2>{testimonials.title.split('\n')[0]}<br /><em>{testimonials.title.split('\n').slice(1).join(' ')}</em></h2>
+      <p>{testimonials.description}</p>
     </div>
     <div className="testimonial-quote-wrap">
       <div className="quote-card">
@@ -21,9 +23,9 @@ export default function Testimonials() {
       </div>
     </div>
     <div className="testimonial-controls">
-      <button type="button" onClick={() => setActive((active + testimonials.length - 1) % testimonials.length)} aria-label="Testimoni sebelumnya">←</button>
-      <button type="button" onClick={() => setActive((active + 1) % testimonials.length)} aria-label="Testimoni berikutnya">→</button>
-      <span>0{active + 1} <i>/</i> 0{testimonials.length}</span>
+      <button type="button" onClick={() => setActive((active + testimonials.items.length - 1) % testimonials.items.length)} aria-label="Testimoni sebelumnya">←</button>
+      <button type="button" onClick={() => setActive((active + 1) % testimonials.items.length)} aria-label="Testimoni berikutnya">→</button>
+      <span>0{active + 1} <i>/</i> 0{testimonials.items.length}</span>
     </div>
   </div></section>;
 }

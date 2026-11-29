@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Image, Play, X } from 'lucide-react';
+import { useSiteContent } from '../../cms/SiteContentContext.jsx';
 
 const galleryItems = [
   {
@@ -203,6 +204,8 @@ function GalleryModal({ item, onClose }) {
 }
 
 export default function GalleryPage() {
+  const { content } = useSiteContent();
+  const galleryItems = content.gallery.items;
   const [filter, setFilter] = useState('Semua');
   const [selectedItem, setSelectedItem] = useState(null);
   const filters = ['Semua', 'Foto', 'Video'];
@@ -214,9 +217,9 @@ export default function GalleryPage() {
   return <main className="gallery-page">
     <section className="gallery-page-hero">
       <div className="container">
-        <div className="eyebrow light"><span /> GALERI SAFAR WISATA MADINA</div>
-        <h1>Momen perjalanan<br /><em>menuju Baitullah.</em></h1>
-        <p>Kenali kebersamaan, pendampingan, dan kegiatan jamaah melalui foto dan video perjalanan.</p>
+        <div className="eyebrow light"><span /> {content.gallery.eyebrow}</div>
+        <h1>{content.gallery.title.split('\n')[0]}<br /><em>{content.gallery.title.split('\n').slice(1).join(' ')}</em></h1>
+        <p>{content.gallery.description}</p>
       </div>
     </section>
     <section className="gallery-page-content">
@@ -224,7 +227,7 @@ export default function GalleryPage() {
         <div className="gallery-page-heading">
           <div>
             <span className="eyebrow"><span /> DOKUMENTASI PERJALANAN</span>
-            <h2>Foto &amp; video kegiatan</h2>
+            <h2>{content.gallery.listTitle}</h2>
           </div>
           <div className="gallery-filters" role="group" aria-label="Filter galeri">
             {filters.map(option => <button
