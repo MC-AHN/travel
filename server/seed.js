@@ -1,34 +1,49 @@
 import 'dotenv/config';
-import mysql from 'mysql2/promise';
+import { createClient } from '@supabase/supabase-js';
 import { defaultPackages, defaultSiteContent } from '../src/cms/defaultContent.js';
 
-const pool = mysql.createPool({
-  host: process.env.DB_HOST,
-  port: Number(process.env.DB_PORT || 3306),
-  user: process.env.DB_USER,
-  password: process.env.DB_PASSWORD,
-  database: process.env.DB_NAME,
-  waitForConnections: true,
-  connectionLimit: 2,
-  timezone: 'Z'
+const supabaseUrl = process.env.SUPABASE_URL;
+const serviceRoleKey = process.env.SUPABASE_SECRET_KEY ?? process.env.SUPABASE_SERVICE_ROLE_KEY;
+if (!supabaseUrl || !serviceRoleKey) {
+  throw new Error('SUPABASE_URL and SUPABASE_SECRET_KEY are required.');
+}
+
+const supabase = createClient(supabaseUrl, serviceRoleKey, {
+  auth: { autoRefreshToken: false, persistSession: false }
 });
 
-try {
-  await pool.execute(
-    `INSERT IGNORE INTO site_content (id, content_json, updated_at)
-     VALUES (1, ?, UTC_TIMESTAMP())`,
-    [JSON.stringify(defaultSiteContent)]
-  );
+const { data: existingContent, error: contentReadError } = await supabase
+  .from('site_content')
+  .select('id')
+  .eq('id', 1)
+  .maybeSingle();
+if (contentReadError) throw contentReadError;
 
-  for (const [index, packageItem] of defaultPackages.entries()) {
-    const packageKey = `package-${packageItem.id}`;
-    await pool.execute(
-      `INSERT IGNORE INTO site_packages (id, package_key, content_json, is_active, sort_order, created_at, updated_at)
-       VALUES (?, ?, ?, 1, ?, UTC_TIMESTAMP(), UTC_TIMESTAMP())`,
-      [packageItem.id, packageKey, JSON.stringify(packageItem), index]
-    );
-  }
-  console.log('Default site content and packages are ready.');
-} finally {
-  await pool.end();
+if (!existingContent) {
+  const { error } = await supabase.from('site_content').insert({
+    id: 1,
+    content_json: defaultSiteContent
+  });
+  if (error) throw error;
 }
+
+for (const [index, packageItem] of defaultPackages.entries()) {
+  const packageKey = `package-${packageItem.id}`;
+  const { data: existingPackage, error: packageReadError } = await supabase
+    .from('site_packages')
+    .select('id')
+    .eq('package_key', packageKey)
+    .maybeSingle();
+  if (packageReadError) throw packageReadError;
+  if (existingPackage) continue;
+
+  const { error } = await supabase.from('site_packages').insert({
+    package_key: packageKey,
+    content_json: packageItem,
+    is_active: true,
+    sort_order: index
+  });
+  if (error) throw error;
+}
+
+console.log('Default site content and packages are ready.');

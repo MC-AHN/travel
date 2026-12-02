@@ -3,12 +3,16 @@
   "outputDirectory": "dist",
   "rewrites": [
     {
+      "source": "/admin/:path*",
+      "destination": "/index.html"
+    },
+    {
       "source": "/daftar",
-      "destination": "/"
+      "destination": "/index.html"
     },
     {
       "source": "/galeri",
-      "destination": "/"
+      "destination": "/index.html"
     }
   ]
 }

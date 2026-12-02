@@ -66,7 +66,7 @@ export default function Editorial() {
   const [articlePage, setArticlePage] = useState(0);
   const closeArticle = () => setSelectedArticle(null);
   const articlesPerPage = 2;
-  const pageCount = Math.ceil(articles.length / articlesPerPage);
+  const pageCount = Math.max(1, Math.ceil(articles.length / articlesPerPage));
   const visibleArticles = articles.slice(
     articlePage * articlesPerPage,
     (articlePage + 1) * articlesPerPage
@@ -94,7 +94,7 @@ export default function Editorial() {
         <button type="button" className="article-more" onClick={() => setSelectedArticle(article)}>Baca artikel <ArrowRight size={15}/></button>
       </div>
     </article>;
-    })}</div>
+    })}{articles.length === 0 && <p className="editorial-empty">Artikel baru akan segera hadir.</p>}</div>
     <nav className="article-pagination" aria-label="Navigasi artikel">
       <button type="button" onClick={() => setArticlePage(0)} disabled={articlePage === 0} aria-label="Kembali ke artikel sebelumnya">
         <ArrowLeft size={16}/> Sebelumnya

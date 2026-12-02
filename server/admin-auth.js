@@ -1,13 +1,46 @@
-import { createHash, randomBytes, scrypt as nodeScrypt, timingSafeEqual } from 'node:crypto';
+import { randomBytes, scrypt as nodeScrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import cookie from 'cookie';
+import { jwtVerify, SignJWT } from 'jose';
 
 const scrypt = promisify(nodeScrypt);
 export const adminCookieName = 'safar_admin_session';
 export const adminSessionLifetimeSeconds = 12 * 60 * 60;
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-export function hashSessionToken(token) {
-  return createHash('sha256').update(token).digest('hex');
+function getJwtSecret(secret) {
+  if (typeof secret !== 'string' || secret.length < 32) {
+    throw new Error('SUPABASE_SECRET_KEY must contain at least 32 characters to sign admin tokens.');
+  }
+  return new TextEncoder().encode(secret);
+}
+
+export async function createAdminToken(admin, secret, now = new Date()) {
+  const expiresAt = new Date(now.getTime() + adminSessionLifetimeSeconds * 1000);
+  const token = await new SignJWT({ username: admin.username })
+    .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
+    .setSubject(admin.id)
+    .setIssuedAt(Math.floor(now.getTime() / 1000))
+    .setExpirationTime(Math.floor(expiresAt.getTime() / 1000))
+    .setJti(randomBytes(16).toString('base64url'))
+    .sign(getJwtSecret(secret));
+  return { token, expiresAt };
+}
+
+export async function verifyAdminToken(token, secret) {
+  const { payload } = await jwtVerify(token, getJwtSecret(secret), {
+    algorithms: ['HS256'],
+    maxTokenAge: adminSessionLifetimeSeconds
+  });
+  if (
+    typeof payload.sub !== 'string' ||
+    !uuidPattern.test(payload.sub) ||
+    typeof payload.username !== 'string' ||
+    typeof payload.exp !== 'number'
+  ) {
+    throw new Error('Invalid admin token claims.');
+  }
+  return payload;
 }
 
 export async function hashAdminPassword(password) {
@@ -34,7 +67,11 @@ export async function verifyAdminPassword(password, encodedHash) {
   return timingSafeEqual(expected, actual);
 }
 
-export function createAdminAuth(pool, { secureCookies = process.env.NODE_ENV === 'production' } = {}) {
+export function createAdminAuth(supabase, {
+  secureCookies = process.env.NODE_ENV === 'production',
+  jwtSecret = process.env.SUPABASE_SECRET_KEY ?? process.env.SUPABASE_SERVICE_ROLE_KEY
+} = {}) {
+  const secret = getJwtSecret(jwtSecret);
   const cookieOptions = {
     httpOnly: true,
     maxAge: adminSessionLifetimeSeconds,
@@ -52,28 +89,37 @@ export function createAdminAuth(pool, { secureCookies = process.env.NODE_ENV ===
 
   const requireAdmin = async (request, response, next) => {
     const token = cookie.parse(request.headers.cookie ?? '')[adminCookieName];
-    if (!token || !/^[A-Za-z0-9_-]{43}$/.test(token)) {
+    if (!token || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token)) {
       response.status(401).json({ error: 'Silakan login sebagai admin.' });
       return;
     }
 
-    const [rows] = await pool.execute(
-      `SELECT admin_users.id, admin_users.username
-       FROM admin_sessions
-       JOIN admin_users ON admin_users.id = admin_sessions.admin_user_id
-       WHERE admin_sessions.token_hash = ? AND admin_sessions.expires_at > UTC_TIMESTAMP()
-         AND admin_users.is_active = 1
-       LIMIT 1`,
-      [hashSessionToken(token)]
-    );
-    if (!rows[0]) {
+    let payload;
+    try {
+      payload = await verifyAdminToken(token, jwtSecret);
+    } catch {
       clearAdminCookie(response);
       response.status(401).json({ error: 'Sesi admin sudah berakhir. Silakan login kembali.' });
       return;
     }
 
-    request.admin = rows[0];
-    next();
+    const { data: admin, error: adminError } = await supabase
+      .from('admin_users')
+      .select('id, username')
+      .eq('id', payload.sub)
+      .eq('is_active', true)
+      .eq('admin_token', token)
+      .gt('admin_token_expires_at', new Date().toISOString())
+      .maybeSingle();
+    if (adminError) throw adminError;
+    if (!admin) {
+      clearAdminCookie(response);
+      response.status(401).json({ error: 'Akun admin tidak aktif. Silakan hubungi pengelola.' });
+      return;
+    }
+
+    request.admin = admin;
+    await next();
   };
 
   return { clearAdminCookie, cookieOptions, requireAdmin };

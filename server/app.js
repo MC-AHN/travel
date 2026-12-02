@@ -1,18 +1,12 @@
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import cookie from 'cookie';
 import express from 'express';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { packages } from '../src/data.js';
 import { createAdminRouter, readPublicSiteData } from './admin-router.js';
-import { parseJsonValue } from './admin-validation.js';
 import { defaultPackages, defaultSiteContent } from '../src/cms/defaultContent.js';
 
 const draftCookieName = 'safar_registration_draft';
 const draftLifetimeSeconds = 24 * 60 * 60;
-const umrahPackages = packages.filter(item => item.category === 'Umrah');
-const serverDirectory = fileURLToPath(new URL('.', import.meta.url));
-const defaultMediaDirectory = path.join(serverDirectory, 'uploads');
+const umrahPackages = defaultPackages.filter(item => item.category === 'Umrah');
 
 function hashToken(token) {
   return createHash('sha256').update(token).digest('hex');
@@ -43,70 +37,6 @@ function readDraftToken(request) {
   return token && /^[A-Za-z0-9_-]{43}$/.test(token) ? token : null;
 }
 
-async function validateDraft(body, pool) {
-  const packageId = Number(body?.packageId);
-  let packageItem;
-  try {
-    const [rows] = await pool.execute(
-      'SELECT content_json, is_active FROM site_packages WHERE id = ? LIMIT 1',
-      [packageId]
-    );
-    if (rows.length > 0 && Number(rows[0].is_active) === 1) {
-      packageItem = parseJsonValue(rows[0].content_json);
-    } else if (rows.length === 0) {
-      const [[countRows]] = await pool.execute('SELECT COUNT(*) AS total FROM site_packages');
-      if (Number(countRows.total) === 0) {
-        packageItem = defaultPackages.find(item => item.id === packageId);
-      }
-    }
-  } catch (error) {
-    if (error?.code !== 'ER_NO_SUCH_TABLE') throw error;
-    packageItem = umrahPackages.find(item => item.id === packageId);
-  }
-  if (!packageItem) return { error: 'Pilih paket umrah yang tersedia.' };
-  if (packageItem.category !== 'Umrah') return { error: 'Pilih paket umrah yang tersedia.' };
-
-  const travelers = Number(body.travelers);
-  if (!Number.isSafeInteger(travelers) || travelers < 1 || travelers > 2147483647) {
-    return { error: 'Jumlah jamaah tidak valid.' };
-  }
-
-  const name = typeof body.name === 'string' ? body.name.trim() : '';
-  const rawPhone = typeof body.phone === 'string' ? body.phone.trim() : '';
-  const note = typeof body.note === 'string' ? body.note.trim() : '';
-
-  if (name.length > 150) return { error: 'Nama maksimal 150 karakter.' };
-  if (rawPhone.length > 30) return { error: 'Nomor WhatsApp tidak valid.' };
-  if (note.length > 2000) return { error: 'Catatan maksimal 2.000 karakter.' };
-  if ((name && !rawPhone) || (!name && rawPhone)) {
-    return { error: 'Nama pendaftar dan nomor WhatsApp harus diisi bersama.' };
-  }
-
-  const phone = rawPhone ? rawPhone.replace(/[^\d+]/g, '') : '';
-  if (phone && !/^\+?\d{8,15}$/.test(phone)) {
-    return { error: 'Gunakan nomor WhatsApp dengan kode negara, misalnya +6281234567890.' };
-  }
-
-  const unitPriceIdr = Number(String(packageItem.price ?? '').replace(/\D/g, ''));
-  if (!Number.isSafeInteger(unitPriceIdr) || unitPriceIdr < 1) {
-    return { error: 'Harga paket belum dapat diproses.' };
-  }
-
-  return {
-    value: {
-      packageId,
-      packageName: packageItem.title,
-      departure: packageItem.departure,
-      duration: packageItem.duration,
-      unitPriceIdr,
-      travelers,
-      name: name || null,
-      phone: phone || null,
-      note: note || null
-    }
-  };
-}
-
 function toPublicDraft(row) {
   return {
     id: row.id,
@@ -123,45 +53,91 @@ function toPublicDraft(row) {
   };
 }
 
+function toDraftResponse(draft) {
+  return {
+    packageId: String(draft.packageId),
+    travelers: String(draft.travelers),
+    name: draft.name ?? '',
+    phone: draft.phone ?? '',
+    note: draft.note ?? ''
+  };
+}
+
+async function validateDraft(body, supabase) {
+  const packageId = Number(body?.packageId);
+  const { data: packageRow, error } = await supabase.from('site_packages')
+    .select('content_json')
+    .eq('id', packageId)
+    .eq('is_active', true)
+    .maybeSingle();
+  if (error) throw error;
+
+  const packageItem = packageRow?.content_json ?? umrahPackages.find(item => item.id === packageId);
+  if (!packageItem || packageItem.category !== 'Umrah') {
+    return { error: 'Pilih paket umrah yang tersedia.' };
+  }
+
+  const travelers = Number(body.travelers);
+  if (!Number.isSafeInteger(travelers) || travelers < 1 || travelers > 2147483647) {
+    return { error: 'Jumlah jamaah tidak valid.' };
+  }
+
+  const name = typeof body.name === 'string' ? body.name.trim() : '';
+  const rawPhone = typeof body.phone === 'string' ? body.phone.trim() : '';
+  const note = typeof body.note === 'string' ? body.note.trim() : '';
+  if (name.length > 150) return { error: 'Nama maksimal 150 karakter.' };
+  if (rawPhone.length > 30) return { error: 'Nomor WhatsApp tidak valid.' };
+  if (note.length > 2000) return { error: 'Catatan maksimal 2.000 karakter.' };
+  if ((name && !rawPhone) || (!name && rawPhone)) {
+    return { error: 'Nama pendaftar dan nomor WhatsApp harus diisi bersama.' };
+  }
+
+  const phone = rawPhone ? rawPhone.replace(/[^\d+]/g, '') : '';
+  if (phone && !/^\+?\d{8,15}$/.test(phone)) {
+    return { error: 'Gunakan nomor WhatsApp dengan kode negara, misalnya +6281234567890.' };
+  }
+
+  const unitPriceIdr = Number(String(packageItem.price ?? '').replace(/\D/g, ''));
+  if (!Number.isSafeInteger(unitPriceIdr) || unitPriceIdr < 1) {
+    return { error: 'Harga paket belum dapat diproses.' };
+  }
+  return {
+    value: {
+      packageId,
+      packageName: packageItem.title,
+      departure: packageItem.departure,
+      duration: packageItem.duration ?? '',
+      unitPriceIdr,
+      travelers,
+      name: name || null,
+      phone: phone || null,
+      note: note || null
+    }
+  };
+}
+
 export function createApp({
-  pool,
+  supabase,
   secureCookies = process.env.NODE_ENV === 'production',
-  mediaDirectory = defaultMediaDirectory
+  jwtSecret = process.env.SUPABASE_SECRET_KEY ?? process.env.SUPABASE_SERVICE_ROLE_KEY
 }) {
-  if (!pool) throw new Error('A database pool is required to create the registration API.');
+  if (!supabase) throw new Error('A Supabase client is required to create the API.');
 
   const app = express();
   app.disable('x-powered-by');
-  app.use('/api/admin/content', express.json({ limit: '2mb' }));
-  app.use(express.json({ limit: '16kb' }));
-  let registrationCodeColumnExists = false;
-  const hasRegistrationCodeColumn = async () => {
-    if (registrationCodeColumnExists) return true;
-    try {
-      await pool.execute('SELECT registration_code FROM registration_drafts LIMIT 0');
-      registrationCodeColumnExists = true;
-      return true;
-    } catch (error) {
-      if (error?.code === 'ER_BAD_FIELD_ERROR') return false;
-      throw error;
-    }
-  };
+  app.use(express.json({ limit: '2mb' }));
 
   app.get('/api/health', async (_request, response) => {
-    await pool.query('SELECT 1');
+    const { error } = await supabase.from('site_content').select('id').limit(1);
+    if (error) {
+      response.status(503).json({ status: 'error', message: 'Supabase is unavailable or the schema has not been installed.' });
+      return;
+    }
     response.json({ status: 'ok' });
   });
 
   app.get('/api/public/site', async (_request, response) => {
-    try {
-      response.json(await readPublicSiteData(pool));
-    } catch (error) {
-      if (error?.code !== 'ER_NO_SUCH_TABLE') throw error;
-      response.json({
-        content: defaultSiteContent,
-        packages: defaultPackages.map((item, index) => ({ ...item, isActive: true, sortOrder: index }))
-      });
-    }
+    response.json(await readPublicSiteData(supabase));
   });
 
   app.get('/api/registrations/draft', async (request, response) => {
@@ -170,109 +146,87 @@ export function createApp({
       response.sendStatus(204);
       return;
     }
-
-    const registrationCodeColumnExists = await hasRegistrationCodeColumn();
-    const registrationCodeField = registrationCodeColumnExists ? 'registration_code,' : '';
-    const [rows] = await pool.execute(
-      `SELECT id, package_id, travelers, registrant_name, phone, note, status,
-              ${registrationCodeField} invoice_number, submitted_amount_idr
-       FROM registration_drafts
-       WHERE access_token_hash = ? AND status IN ('draft', 'submitted')
-         AND expires_at > UTC_TIMESTAMP()
-       LIMIT 1`,
-      [hashToken(token)]
-    );
-
-    if (rows.length === 0) {
+    const { data, error } = await supabase.from('registration_drafts')
+      .select('id,package_id,travelers,registrant_name,phone,note,status,registration_code,invoice_number,submitted_amount_idr')
+      .eq('access_token_hash', hashToken(token))
+      .in('status', ['draft', 'submitted'])
+      .gt('expires_at', new Date().toISOString())
+      .maybeSingle();
+    if (error) throw error;
+    if (!data) {
       clearDraftCookie(response, secureCookies);
       response.sendStatus(204);
       return;
     }
-
-    response.json({ registration: toPublicDraft(rows[0]) });
+    response.json({ registration: toPublicDraft(data) });
   });
 
   app.post('/api/registrations/draft', async (request, response) => {
-    const validation = await validateDraft(request.body, pool);
+    const validation = await validateDraft(request.body, supabase);
     if (validation.error) {
       response.status(400).json({ error: validation.error });
       return;
     }
-
     const draft = validation.value;
     const token = readDraftToken(request);
+    const tokenHash = token ? hashToken(token) : null;
+
     if (token) {
-      const tokenHash = hashToken(token);
-      const [rows] = await pool.execute(
-        `SELECT id
-         FROM registration_drafts
-         WHERE access_token_hash = ? AND status = 'draft' AND expires_at > UTC_TIMESTAMP()
-         LIMIT 1`,
-        [tokenHash]
-      );
-
-      if (rows.length === 0) {
+      const { data: existing, error: existingError } = await supabase.from('registration_drafts')
+        .select('id')
+        .eq('access_token_hash', tokenHash)
+        .eq('status', 'draft')
+        .gt('expires_at', new Date().toISOString())
+        .maybeSingle();
+      if (existingError) throw existingError;
+      if (!existing) {
         clearDraftCookie(response, secureCookies);
         response.status(410).json({ error: 'Masa penyimpanan draft sudah berakhir. Silakan mulai pendaftaran baru.' });
         return;
       }
 
-      const id = rows[0].id;
-      const [updateResult] = await pool.execute(
-        `UPDATE registration_drafts
-         SET package_id = ?, package_name = ?, departure = ?, duration = ?, unit_price_idr = ?,
-             travelers = ?, registrant_name = ?, phone = ?, note = ?, updated_at = UTC_TIMESTAMP()
-         WHERE id = ? AND access_token_hash = ? AND status = 'draft' AND expires_at > UTC_TIMESTAMP()`,
-        [
-          draft.packageId,
-          draft.packageName,
-          draft.departure,
-          draft.duration,
-          draft.unitPriceIdr,
-          draft.travelers,
-          draft.name,
-          draft.phone,
-          draft.note,
-          id,
-          tokenHash
-        ]
-      );
-
-      if (updateResult.affectedRows !== 1) {
-        clearDraftCookie(response, secureCookies);
+      const { data, error } = await supabase.from('registration_drafts').update({
+        package_id: draft.packageId,
+        package_name: draft.packageName,
+        departure: draft.departure,
+        duration: draft.duration,
+        unit_price_idr: draft.unitPriceIdr,
+        travelers: draft.travelers,
+        registrant_name: draft.name,
+        phone: draft.phone,
+        note: draft.note,
+        updated_at: new Date().toISOString()
+      }).eq('id', existing.id)
+        .eq('access_token_hash', tokenHash)
+        .eq('status', 'draft')
+        .select('id')
+        .maybeSingle();
+      if (error) throw error;
+      if (!data) {
         response.status(410).json({ error: 'Masa penyimpanan draft sudah berakhir. Silakan mulai pendaftaran baru.' });
         return;
       }
-
-      response.json({ registration: { id, ...toDraftResponse(draft) } });
+      response.json({ registration: { id: data.id, ...toDraftResponse(draft) } });
       return;
     }
 
     const newToken = randomBytes(32).toString('base64url');
-    const id = randomUUID();
-    await pool.execute(
-      `INSERT INTO registration_drafts
-         (id, access_token_hash, package_id, package_name, departure, duration, unit_price_idr,
-          travelers, registrant_name, phone, note, status, created_at, updated_at, expires_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', UTC_TIMESTAMP(), UTC_TIMESTAMP(),
-               DATE_ADD(UTC_TIMESTAMP(), INTERVAL 24 HOUR))`,
-      [
-        id,
-        hashToken(newToken),
-        draft.packageId,
-        draft.packageName,
-        draft.departure,
-        draft.duration,
-        draft.unitPriceIdr,
-        draft.travelers,
-        draft.name,
-        draft.phone,
-        draft.note
-      ]
-    );
-
+    const { data, error } = await supabase.from('registration_drafts').insert({
+      access_token_hash: hashToken(newToken),
+      package_id: draft.packageId,
+      package_name: draft.packageName,
+      departure: draft.departure,
+      duration: draft.duration,
+      unit_price_idr: draft.unitPriceIdr,
+      travelers: draft.travelers,
+      registrant_name: draft.name,
+      phone: draft.phone,
+      note: draft.note,
+      expires_at: new Date(Date.now() + draftLifetimeSeconds * 1000).toISOString()
+    }).select('id').single();
+    if (error) throw error;
     setDraftCookie(response, newToken, draftLifetimeSeconds, secureCookies);
-    response.status(201).json({ registration: { id, ...toDraftResponse(draft) } });
+    response.status(201).json({ registration: { id: data.id, ...toDraftResponse(draft) } });
   });
 
   app.post('/api/registrations/submit', async (request, response) => {
@@ -281,19 +235,14 @@ export function createApp({
       response.status(404).json({ error: 'Draft pendaftaran tidak ditemukan.' });
       return;
     }
-
-    const registrationCodeColumnExists = await hasRegistrationCodeColumn();
-    const registrationCodeField = registrationCodeColumnExists ? 'registration_code,' : '';
-    const [rows] = await pool.execute(
-      `SELECT id, unit_price_idr, travelers, registrant_name, phone, status,
-              ${registrationCodeField} invoice_number, submitted_amount_idr
-       FROM registration_drafts
-       WHERE access_token_hash = ? AND status IN ('draft', 'submitted')
-         AND expires_at > UTC_TIMESTAMP()
-       LIMIT 1`,
-      [hashToken(token)]
-    );
-    const draft = rows[0];
+    const tokenHash = hashToken(token);
+    const { data: draft, error } = await supabase.from('registration_drafts')
+      .select('id,unit_price_idr,travelers,registrant_name,phone,status,registration_code,invoice_number,submitted_amount_idr')
+      .eq('access_token_hash', tokenHash)
+      .in('status', ['draft', 'submitted'])
+      .gt('expires_at', new Date().toISOString())
+      .maybeSingle();
+    if (error) throw error;
     if (!draft) {
       response.status(404).json({ error: 'Draft pendaftaran tidak ditemukan atau sudah kedaluwarsa.' });
       return;
@@ -318,45 +267,52 @@ export function createApp({
       response.status(400).json({ error: 'Total harga pendaftaran tidak valid.' });
       return;
     }
-
     const registrationCode = `SWM-${Date.now()}-${randomBytes(4).toString('hex').toUpperCase()}`;
-    const codeColumn = registrationCodeColumnExists ? 'registration_code' : 'invoice_number';
-    const [updateResult] = await pool.execute(
-      `UPDATE registration_drafts
-       SET status = 'submitted', ${codeColumn} = ?, submitted_amount_idr = ?,
-           updated_at = UTC_TIMESTAMP()
-       WHERE id = ? AND access_token_hash = ? AND status = 'draft'
-         AND expires_at > UTC_TIMESTAMP()`,
-      [registrationCode, amount, draft.id, hashToken(token)]
-    );
+    const { data: updated, error: updateError } = await supabase.from('registration_drafts').update({
+      status: 'submitted',
+      invoice_number: registrationCode,
+      registration_code: registrationCode,
+      submitted_amount_idr: amount,
+      updated_at: new Date().toISOString()
+    }).eq('id', draft.id)
+      .eq('access_token_hash', tokenHash)
+      .eq('status', 'draft')
+      .select('id')
+      .maybeSingle();
+    if (updateError) throw updateError;
 
-    if (updateResult.affectedRows !== 1) {
+    if (!updated) {
+      const { data: latest, error: latestError } = await supabase.from('registration_drafts')
+        .select('registration_code,invoice_number,submitted_amount_idr,status')
+        .eq('id', draft.id)
+        .maybeSingle();
+      if (latestError) throw latestError;
+      if (latest?.status === 'submitted') {
+        response.json({
+          registration: {
+            registrationCode: latest.registration_code ?? latest.invoice_number,
+            amount: Number(latest.submitted_amount_idr),
+            status: 'submitted'
+          }
+        });
+        return;
+      }
       response.status(409).json({ error: 'Pendaftaran sedang diproses. Muat ulang halaman untuk melihat statusnya.' });
       return;
     }
 
     response.status(201).json({
-      registration: {
-        registrationCode,
-        amount,
-        status: 'submitted'
-      }
+      registration: { registrationCode, amount, status: 'submitted' }
     });
   });
 
-  app.use('/api/admin', createAdminRouter({ pool, mediaDirectory, secureCookies }));
-  app.use('/api/uploads', express.static(mediaDirectory, {
-    index: false,
-    maxAge: '1y',
-    immutable: true
-  }));
-
+  app.use('/api/admin', createAdminRouter({ supabase, secureCookies, jwtSecret }));
   app.use('/api', (_request, response) => {
     response.status(404).json({ error: 'API route not found' });
   });
 
   app.use((error, _request, response, _next) => {
-    console.error('Registration API request failed:', error);
+    console.error('API request failed:', error);
     if (response.headersSent) return;
     if (error?.type === 'entity.parse.failed') {
       response.status(400).json({ error: 'Request body harus berupa JSON yang valid.' });
@@ -370,14 +326,4 @@ export function createApp({
   });
 
   return app;
-}
-
-function toDraftResponse(draft) {
-  return {
-    packageId: String(draft.packageId),
-    travelers: String(draft.travelers),
-    name: draft.name ?? '',
-    phone: draft.phone ?? '',
-    note: draft.note ?? ''
-  };
 }

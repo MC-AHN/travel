@@ -85,6 +85,80 @@ export function validateSiteContent(value) {
   return { value };
 }
 
+export function validateArticleContent(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return { error: 'Data artikel harus berupa objek.' };
+  }
+  const article = structuredClone(value);
+  for (const [field, label, maximum] of [
+    ['tag', 'Kategori', 80],
+    ['title', 'Judul', 200],
+    ['description', 'Ringkasan', 1000],
+    ['image', 'Gambar', 2048],
+    ['readTime', 'Durasi baca', 60],
+    ['introduction', 'Pembuka', 5000]
+  ]) {
+    if (typeof article[field] !== 'string' || !article[field].trim() ||
+      article[field].length > maximum || (field === 'image' && !isSafePublicUrl(article[field]))) {
+      return { error: `Kolom ${label} artikel tidak valid.` };
+    }
+  }
+  if (!Array.isArray(article.sections) || article.sections.length > 30) {
+    return { error: 'Artikel harus memiliki maksimal 30 bagian.' };
+  }
+  for (const section of article.sections) {
+    if (!section || typeof section !== 'object' || Array.isArray(section) ||
+      typeof section.heading !== 'string' || !section.heading.trim() || section.heading.length > 200 ||
+      !Array.isArray(section.paragraphs) || section.paragraphs.length > 30 ||
+      section.paragraphs.some(paragraph => typeof paragraph !== 'string' || paragraph.length > 5000) ||
+      (section.points !== undefined && (!Array.isArray(section.points) ||
+        section.points.length > 50 ||
+        section.points.some(point => typeof point !== 'string' || point.length > 1000)))) {
+      return { error: 'Struktur bagian artikel tidak valid.' };
+    }
+  }
+  return { value: article };
+}
+
+export function validateGalleryItem(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return { error: 'Data galeri harus berupa objek.' };
+  }
+  const item = structuredClone(value);
+  if (!['photo', 'video'].includes(item.type)) {
+    return { error: 'Jenis media galeri harus berupa foto atau video.' };
+  }
+  if (typeof item.title !== 'string' || !item.title.trim() || item.title.length > 200) {
+    return { error: 'Judul galeri wajib diisi dan maksimal 200 karakter.' };
+  }
+  if (typeof item.description !== 'string' || item.description.length > 1000) {
+    return { error: 'Deskripsi galeri maksimal 1.000 karakter.' };
+  }
+  if (typeof item.src !== 'string' || !isSafePublicUrl(item.src)) {
+    return { error: 'File media galeri harus memakai file lokal atau URL HTTPS.' };
+  }
+  if (item.type === 'video' && (typeof item.poster !== 'string' || !isSafePublicUrl(item.poster))) {
+    return { error: 'Video galeri harus memiliki gambar sampul yang valid.' };
+  }
+  if (item.type === 'photo') {
+    if (item.alt !== undefined && (typeof item.alt !== 'string' || item.alt.length > 300)) {
+      return { error: 'Teks alternatif foto maksimal 300 karakter.' };
+    }
+    item.alt = item.alt?.trim() || item.title.trim();
+    delete item.poster;
+  }
+  return {
+    value: {
+      ...(typeof item.id === 'string' ? { id: item.id } : {}),
+      type: item.type,
+      title: item.title.trim(),
+      description: item.description.trim(),
+      src: item.src,
+      ...(item.type === 'photo' ? { alt: item.alt } : { poster: item.poster })
+    }
+  };
+}
+
 export function isValidDriveFileUrl(value) {
   if (typeof value !== 'string' || value.length > 2048) return false;
   try {
