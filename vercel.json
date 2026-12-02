@@ -3,6 +3,10 @@
   "outputDirectory": "dist",
   "rewrites": [
     {
+      "source": "/api/:__vercel_path((?!index$).*)",
+      "destination": "/api/index"
+    },
+    {
       "source": "/admin/:path*",
       "destination": "/index.html"
     },
