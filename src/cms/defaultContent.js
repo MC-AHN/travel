@@ -16,8 +16,8 @@ export const defaultSiteContent = {
     footerNote: 'Konsep rekonstruksi frontend untuk evaluasi desain.'
   },
   welcomePoster: {
-    image: '/assets/packages/umrah-full-ramadhan-lampung-2027-30-hari-rp39-juta.jpeg',
-    alt: 'Poster paket Umrah Full Ramadan',
+    image: '/assets/packages/umrah-awal-musim-lampung-2027-overview.jpeg',
+    alt: 'Poster pilihan paket Umrah Awal Musim Lampung Juni dan Juli 2027',
     message: 'Tutup poster untuk memutar musik latar.'
   },
   hero: {

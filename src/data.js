@@ -1,6 +1,40 @@
 // Package and hotel information transcribed from the promotional artwork in public/assets/packages.
 export const packages = [
   {
+    id: 5,
+    category: 'Umrah',
+    tag: 'Start Lampung',
+    title: 'Umrah Awal Musim · 10 Hari',
+    date: 'Juni & Juli 2027',
+    duration: '10 hari',
+    departure: 'Lampung',
+    makkah: 'Waha Deafah / setaraf',
+    madinah: 'Arkan Golden / setaraf',
+    airline: 'IndiGo (transit)',
+    price: 'Rp28.500.000',
+    image: '/assets/packages/umrah-awal-musim-lampung-2027-10-hari-rp28-5-juta.jpeg',
+    highlight: 'Gratis Thaif & Al Baik',
+    included: ['Tiket pesawat pulang-pergi', 'Hotel Makkah dan Madinah', 'City tour', 'Handling', 'Makan 3 kali sehari', 'Bus', 'Visa dan Siskopatuh', 'Asuransi', 'Perlengkapan'],
+    excluded: []
+  },
+  {
+    id: 6,
+    category: 'Umrah',
+    tag: 'Start Lampung',
+    title: 'Umrah Awal Musim · 9 Hari',
+    date: 'Juni & Juli 2027',
+    duration: '9 hari',
+    departure: 'Lampung',
+    makkah: 'Snood Ajyad / setaraf',
+    madinah: 'Rua Al Fakhama / setaraf',
+    airline: 'Lion Air (langsung)',
+    price: 'Rp31.000.000',
+    image: '/assets/packages/umrah-awal-musim-lampung-2027-9-hari-rp31-juta.jpeg',
+    highlight: 'Gratis Al Baik & Museum Wahyu',
+    included: ['Tiket pesawat pulang-pergi', 'Hotel Makkah dan Madinah', 'City tour', 'Handling', 'Makan 3 kali sehari', 'Bus', 'Visa dan Siskopatuh', 'Asuransi', 'Perlengkapan'],
+    excluded: []
+  },
+  {
     id: 1,
     category: 'Umrah',
     tag: 'Start Palembang',

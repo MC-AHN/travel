@@ -15,6 +15,17 @@ test('accepts bundled site content and packages for initial seeding', () => {
   }
 });
 
+test('puts the new Umrah offers first and uses their overview poster at first visit', () => {
+  assert.deepEqual(defaultPackages.slice(0, 2).map(item => [item.duration, item.price]), [
+    ['10 hari', 'Rp28.500.000'],
+    ['9 hari', 'Rp31.000.000']
+  ]);
+  assert.equal(
+    defaultSiteContent.welcomePoster.image,
+    '/assets/packages/umrah-awal-musim-lampung-2027-overview.jpeg'
+  );
+});
+
 test('only accepts safe public media paths and HTTPS media URLs', () => {
   assert.equal(isSafePublicUrl('/assets/packages/example.webp'), true);
   assert.equal(isSafePublicUrl('/api/uploads/example.webp'), true);

@@ -76,6 +76,22 @@ npm run build
 
 Supabase secret key hanya digunakan oleh API dan perintah admin/seed di server. Jangan mengirim key tersebut lewat chat atau memasukkannya ke repository. Deploy ulang setelah mengubah environment variable yang dipakai saat build.
 
+## Deploy ke DirectAdmin
+
+Branch ini dapat dijalankan sebagai aplikasi Node.js mandiri di DirectAdmin:
+
+1. Gunakan Node.js 22, Application Root di root repository, Application URL pada root domain (path URL kosong), mode `Production`, dan startup file `server/start.js`.
+2. Pasang dependencies dari root aplikasi (`npm install` atau tombol **Run NPM Install**).
+3. Siapkan environment variables berikut untuk aplikasi dan build:
+   - `VITE_REGISTRATION_API_ENABLED=true`
+   - `SUPABASE_URL`
+   - `SUPABASE_PUBLISHABLE_KEY`
+   - `SUPABASE_SECRET_KEY`
+4. Jalankan `npm run build` dari root aplikasi agar folder `dist/` tersedia, lalu `npm run db:seed` untuk menambahkan paket baru dan memperbarui poster sambutan bawaan.
+5. Restart aplikasi dan pastikan `/api/health` mengembalikan `{"status":"ok"}`. Jika gagal, periksa koneksi Supabase, migrasi database, dan environment variables.
+
+`SUPABASE_SECRET_KEY` hanya digunakan server dan tidak boleh diberi awalan `VITE_`. Build memerlukan URL Supabase, publishable key, dan flag registrasi agar konfigurasi browser masuk ke bundle. Startup file menyajikan `dist/` dan API Express pada origin yang sama; Vercel tetap memakai konfigurasi serverless yang sudah ada.
+
 ## Struktur halaman
 
 Beranda menjadi halaman utama untuk calon jamaah: Hero, ringkasan kepercayaan, layanan, preview paket, keunggulan, dokumentasi perjalanan, testimoni, FAQ, CTA konsultasi, dan teaser Galeri serta Artikel. Katalog lengkap beserta panduan perjalanan ada di `/paket`. Halaman `/tentang` berfokus pada profil dan cerita perusahaan, pendiri, legalitas, serta tim/mutawif. Halaman publik lainnya adalah `/daftar`, `/cek-pendaftaran`, `/galeri`, dan `/artikel`; setiap artikel memiliki URL `/artikel/<slug>`.
