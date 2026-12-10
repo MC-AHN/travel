@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowRight, X } from 'lucide-react';
-import { SectionHeading, WhatsAppLink } from '../ui/common.jsx';
+import { getSectionHref, SectionHeading, WhatsAppLink } from '../ui/common.jsx';
 import { useSiteContent } from '../../cms/SiteContentContext.jsx';
 
 function PackageCard({ item, onSelect }) {
@@ -98,7 +98,7 @@ function PackageInfoModal({ item, onClose }) {
   </div>, document.body);
 }
 
-export default function Packages() {
+export default function Packages({ variant = 'preview' }) {
   const { content, packages } = useSiteContent();
   const section = content.packagesSection;
   const [filter, setFilter] = useState('Semua');
@@ -108,6 +108,10 @@ export default function Packages() {
   const loopFrame = useRef(0);
   const filters = ['Semua', ...new Set(packages.map(item => item.category))];
   const visible = filter === 'Semua' ? packages : packages.filter(p => p.category === filter);
+  const categoryOrder = ['Umrah', 'Hotel', 'Haji', 'Wisata'];
+  const categories = [...new Set([...categoryOrder, ...packages.map(item => item.category)])]
+    .map(category => ({ category, items: packages.filter(item => item.category === category) }))
+    .filter(group => group.items.length > 0);
   const packageLayoutClass = visible.length === 1 ? ' has-one-package' : visible.length === 2 ? ' has-two-packages' : '';
 
   const getCycleWidth = (track, count) => {
@@ -207,8 +211,42 @@ export default function Packages() {
   }, [filter, visible.length]);
 
   const renderCards = (copy) => visible.map(item => <PackageCard item={item} key={`${copy}-${item.id}`} onSelect={setSelectedPackage} />);
+  if (variant === 'catalogue') {
+    return <>
+      <section className="section packages-section package-catalogue-section" id="paket">
+        <div className="container packages-container">
+          <div className="packages-top">
+            <SectionHeading
+              eyebrow={section.eyebrow}
+              title={<>{section.title.split('\n')[0]}<br /><em>{section.title.split('\n').slice(1).join(' ')}</em></>}
+              text={section.description}
+            />
+          </div>
+          {categories.length > 0
+            ? <div className="package-category-list">{categories.map(({ category, items }) => <section className="package-category" key={category}>
+              <h3>{category}</h3>
+              <div className="package-grid package-catalogue-grid">
+                {items.map(item => <PackageCard item={item} key={item.id} onSelect={setSelectedPackage} />)}
+              </div>
+            </section>)}</div>
+            : <p className="editorial-empty">Paket baru akan segera hadir.</p>}
+          <div className="package-registration-cta">
+            <div>
+              <strong>{section.registrationTitle}</strong>
+              <span>{section.registrationDescription}</span>
+            </div>
+            <a className="button button-primary" href={getSectionHref('daftar')}>Mulai pendaftaran <ArrowRight size={17} /></a>
+          </div>
+          <p className="disclaimer">{section.disclaimer}</p>
+        </div>
+      </section>
+      {selectedPackage && <PackageInfoModal item={selectedPackage} onClose={() => setSelectedPackage(null)} />}
+    </>;
+  }
+
   return <section className={`section packages-section${packageLayoutClass}`} id="paket"><div className="container packages-container">
-    <div className="packages-top"><SectionHeading eyebrow={section.eyebrow} title={<>{section.title.split('\n')[0]}<br /><em>{section.title.split('\n').slice(1).join(' ')}</em></>} text={section.description} /><div className="packages-tools"><div className="filter-tabs" role="tablist" aria-label="Filter paket dan hotel">{filters.map(f => <button key={f} type="button" className={filter === f ? 'filter active' : ''} onClick={() => setFilter(f)} role="tab" aria-selected={filter === f}>{f}</button>)}</div></div></div>
+    <div className="packages-top"><SectionHeading eyebrow={section.eyebrow} title={<>{section.title.split('\n')[0]}<br /><em>{section.title.split('\n').slice(1).join(' ')}</em></>} text={section.description} /><div className="packages-tools"><div className="filter-tabs" role="tablist" aria-label="Filter paket dan hotel">{filters.map(f => <button key={f} type="button" className={`filter${filter === f ? ' active' : ''}`} onClick={() => setFilter(f)} role="tab" aria-selected={filter === f}>{f}</button>)}</div></div></div>
+    <div className="package-catalogue-link-wrap"><a className="text-link" href={getSectionHref('paket')}>Lihat katalog paket lengkap <ArrowRight size={16} /></a></div>
     <div className="package-carousel" ref={carouselRef} onScroll={handleCarouselScroll} aria-label="Daftar paket perjalanan">
       {visible.length < 3 ? renderCards('actual') : Array.from({ length: 7 }, (_, copy) => renderCards(copy))}
     </div>
@@ -219,7 +257,7 @@ export default function Packages() {
         <strong>{section.registrationTitle}</strong>
         <span>{section.registrationDescription}</span>
       </div>
-      <a className="button button-primary" href="#daftar">Mulai pendaftaran <ArrowRight size={17} /></a>
+      <a className="button button-primary" href={getSectionHref('daftar')}>Mulai pendaftaran <ArrowRight size={17} /></a>
     </div>
     {selectedPackage && <PackageInfoModal item={selectedPackage} onClose={() => setSelectedPackage(null)} />}
     <p className="disclaimer">{section.disclaimer}</p>

@@ -10,7 +10,7 @@ export default defineConfig(({ mode }) => {
     ?? '';
 
   return {
-    base: './',
+    base: '/',
     plugins: [react()],
     define: {
       'import.meta.env.VITE_SUPABASE_URL': JSON.stringify(supabaseUrl),

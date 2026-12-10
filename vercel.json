@@ -15,7 +15,27 @@
       "destination": "/index.html"
     },
     {
+      "source": "/cek-pendaftaran",
+      "destination": "/index.html"
+    },
+    {
       "source": "/galeri",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/paket",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/tentang",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/artikel",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/artikel/:path*",
       "destination": "/index.html"
     }
   ]

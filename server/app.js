@@ -1,69 +1,62 @@
-import { createHash, randomBytes } from 'node:crypto';
-import cookie from 'cookie';
+import { createHash, randomBytes, randomInt } from 'node:crypto';
 import express from 'express';
 import { createAdminRouter, readPublicSiteData } from './admin-router.js';
 import { defaultPackages, defaultSiteContent } from '../src/cms/defaultContent.js';
+import { getPhoneNumberVariants, normalizePhoneNumber } from '../src/utils/phone-numbers.js';
 
-const draftCookieName = 'safar_registration_draft';
-const draftLifetimeSeconds = 24 * 60 * 60;
 const umrahPackages = defaultPackages.filter(item => item.category === 'Umrah');
-
 function hashToken(token) {
   return createHash('sha256').update(token).digest('hex');
 }
 
-function setDraftCookie(response, token, maxAge = draftLifetimeSeconds, secure = false) {
-  response.appendHeader('Set-Cookie', cookie.serialize(draftCookieName, token, {
-    httpOnly: true,
-    maxAge,
-    path: '/',
-    sameSite: 'lax',
-    secure
-  }));
+function generateRegistrationCode() {
+  const digits = String(randomInt(0, 1_000_000)).padStart(6, '0');
+  return `${digits.slice(0, 3)}-${digits.slice(3)}`;
 }
 
-function clearDraftCookie(response, secure = false) {
-  response.appendHeader('Set-Cookie', cookie.serialize(draftCookieName, '', {
-    httpOnly: true,
-    maxAge: 0,
-    path: '/',
-    sameSite: 'lax',
-    secure
-  }));
+function normalizeRegistrationCode(value) {
+  if (typeof value !== 'string') return '';
+  const code = value.trim().toUpperCase();
+  const compact = code.replace(/[\s-]/g, '');
+  if (/^\d{6}$/.test(compact)) {
+    return `${compact.slice(0, 3)}-${compact.slice(3)}`;
+  }
+  const shortCodeMatch = compact.match(/^SWM([A-HJ-NP-Z2-9]{8})$/);
+  if (shortCodeMatch) {
+    return `SWM-${shortCodeMatch[1].slice(0, 4)}-${shortCodeMatch[1].slice(4)}`;
+  }
+  return code;
 }
 
-function readDraftToken(request) {
-  const token = cookie.parse(request.headers.cookie ?? '')[draftCookieName];
-  return token && /^[A-Za-z0-9_-]{43}$/.test(token) ? token : null;
+function normalizeRegistrantName(value) {
+  if (typeof value !== 'string') return '';
+  return value.trim().replace(/\s+/g, ' ').toLocaleLowerCase();
 }
 
-function toPublicDraft(row) {
+function maskPhone(phone) {
+  const value = String(phone ?? '');
+  const digits = value.replace(/\D/g, '');
+  if (digits.length < 8) return '••••';
+  return `${value.startsWith('+') ? '+' : ''}${digits.slice(0, 3)}••••${digits.slice(-4)}`;
+}
+
+function toPublicRegistration(row) {
   return {
-    id: row.id,
-    packageId: String(row.package_id),
-    travelers: String(row.travelers),
-    name: row.registrant_name ?? '',
-    phone: row.phone ?? '',
-    note: row.note ?? '',
-    status: row.status,
-    ...(row.status === 'submitted' ? {
-      registrationCode: row.registration_code ?? row.invoice_number,
-      amount: Number(row.submitted_amount_idr)
-    } : {})
+    registrationCode: row.registration_code ?? row.invoice_number,
+    name: row.registrant_name,
+    phone: maskPhone(row.phone),
+    packageName: row.package_name,
+    departure: row.departure,
+    duration: row.duration,
+    travelers: Number(row.travelers),
+    amount: Number(row.submitted_amount_idr),
+    paymentStatus: row.payment_status,
+    createdAt: row.created_at,
+    paidAt: row.paid_at
   };
 }
 
-function toDraftResponse(draft) {
-  return {
-    packageId: String(draft.packageId),
-    travelers: String(draft.travelers),
-    name: draft.name ?? '',
-    phone: draft.phone ?? '',
-    note: draft.note ?? ''
-  };
-}
-
-async function validateDraft(body, supabase) {
+async function validateRegistrationInput(body, supabase) {
   const packageId = Number(body?.packageId);
   const { data: packageRow, error } = await supabase.from('site_packages')
     .select('content_json')
@@ -84,6 +77,7 @@ async function validateDraft(body, supabase) {
 
   const name = typeof body.name === 'string' ? body.name.trim() : '';
   const rawPhone = typeof body.phone === 'string' ? body.phone.trim() : '';
+  const phoneCountry = typeof body.phoneCountry === 'string' ? body.phoneCountry : 'ID';
   const note = typeof body.note === 'string' ? body.note.trim() : '';
   if (name.length > 150) return { error: 'Nama maksimal 150 karakter.' };
   if (rawPhone.length > 30) return { error: 'Nomor WhatsApp tidak valid.' };
@@ -92,9 +86,9 @@ async function validateDraft(body, supabase) {
     return { error: 'Nama pendaftar dan nomor WhatsApp harus diisi bersama.' };
   }
 
-  const phone = rawPhone ? rawPhone.replace(/[^\d+]/g, '') : '';
-  if (phone && !/^\+?\d{8,15}$/.test(phone)) {
-    return { error: 'Gunakan nomor WhatsApp dengan kode negara, misalnya +6281234567890.' };
+  const phone = rawPhone ? normalizePhoneNumber(rawPhone, phoneCountry) : '';
+  if (rawPhone && !phone) {
+    return { error: 'Masukkan nomor telepon yang valid untuk negara yang dipilih.' };
   }
 
   const unitPriceIdr = Number(String(packageItem.price ?? '').replace(/\D/g, ''));
@@ -140,52 +134,28 @@ export function createApp({
     response.json(await readPublicSiteData(supabase));
   });
 
-  app.get('/api/registrations/draft', async (request, response) => {
-    const token = readDraftToken(request);
-    if (!token) {
-      response.sendStatus(204);
-      return;
-    }
-    const { data, error } = await supabase.from('registration_drafts')
-      .select('id,package_id,travelers,registrant_name,phone,note,status,registration_code,invoice_number,submitted_amount_idr')
-      .eq('access_token_hash', hashToken(token))
-      .in('status', ['draft', 'submitted'])
-      .gt('expires_at', new Date().toISOString())
-      .maybeSingle();
-    if (error) throw error;
-    if (!data) {
-      clearDraftCookie(response, secureCookies);
-      response.sendStatus(204);
-      return;
-    }
-    response.json({ registration: toPublicDraft(data) });
-  });
-
-  app.post('/api/registrations/draft', async (request, response) => {
-    const validation = await validateDraft(request.body, supabase);
+  app.post('/api/registrations/submit', async (request, response) => {
+    const validation = await validateRegistrationInput(request.body, supabase);
     if (validation.error) {
       response.status(400).json({ error: validation.error });
       return;
     }
     const draft = validation.value;
-    const token = readDraftToken(request);
-    const tokenHash = token ? hashToken(token) : null;
-
-    if (token) {
-      const { data: existing, error: existingError } = await supabase.from('registration_drafts')
-        .select('id')
-        .eq('access_token_hash', tokenHash)
-        .eq('status', 'draft')
-        .gt('expires_at', new Date().toISOString())
-        .maybeSingle();
-      if (existingError) throw existingError;
-      if (!existing) {
-        clearDraftCookie(response, secureCookies);
-        response.status(410).json({ error: 'Masa penyimpanan draft sudah berakhir. Silakan mulai pendaftaran baru.' });
-        return;
-      }
-
-      const { data, error } = await supabase.from('registration_drafts').update({
+    if (!draft.name || !draft.phone) {
+      response.status(400).json({ error: 'Lengkapi nama pendaftar dan nomor WhatsApp sebelum mengirim pendaftaran.' });
+      return;
+    }
+    const amount = draft.unitPriceIdr * draft.travelers;
+    if (!Number.isSafeInteger(amount) || amount < 1 || amount > 999_999_999_999) {
+      response.status(400).json({ error: 'Total harga pendaftaran tidak valid.' });
+      return;
+    }
+    let registration;
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const registrationCode = generateRegistrationCode();
+      const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+      const { data, error } = await supabase.from('registration_drafts').insert({
+        access_token_hash: hashToken(randomBytes(32).toString('base64url')),
         package_id: draft.packageId,
         package_name: draft.packageName,
         departure: draft.departure,
@@ -195,115 +165,76 @@ export function createApp({
         registrant_name: draft.name,
         phone: draft.phone,
         note: draft.note,
-        updated_at: new Date().toISOString()
-      }).eq('id', existing.id)
-        .eq('access_token_hash', tokenHash)
-        .eq('status', 'draft')
-        .select('id')
-        .maybeSingle();
-      if (error) throw error;
-      if (!data) {
-        response.status(410).json({ error: 'Masa penyimpanan draft sudah berakhir. Silakan mulai pendaftaran baru.' });
-        return;
+        status: 'submitted',
+        invoice_number: registrationCode,
+        registration_code: registrationCode,
+        submitted_amount_idr: amount,
+        expires_at: expiresAt
+      }).select('registration_code,package_name,departure,duration,travelers,registrant_name,phone,submitted_amount_idr,payment_status,created_at,paid_at')
+        .single();
+      if (!error) {
+        registration = data;
+        break;
       }
-      response.json({ registration: { id: data.id, ...toDraftResponse(draft) } });
-      return;
+      if (error.code !== '23505') throw error;
     }
-
-    const newToken = randomBytes(32).toString('base64url');
-    const { data, error } = await supabase.from('registration_drafts').insert({
-      access_token_hash: hashToken(newToken),
-      package_id: draft.packageId,
-      package_name: draft.packageName,
-      departure: draft.departure,
-      duration: draft.duration,
-      unit_price_idr: draft.unitPriceIdr,
-      travelers: draft.travelers,
-      registrant_name: draft.name,
-      phone: draft.phone,
-      note: draft.note,
-      expires_at: new Date(Date.now() + draftLifetimeSeconds * 1000).toISOString()
-    }).select('id').single();
-    if (error) throw error;
-    setDraftCookie(response, newToken, draftLifetimeSeconds, secureCookies);
-    response.status(201).json({ registration: { id: data.id, ...toDraftResponse(draft) } });
+    if (!registration) throw new Error('Unable to allocate a unique registration code after five attempts.');
+    response.status(201).json({
+      registration: toPublicRegistration(registration)
+    });
   });
 
-  app.post('/api/registrations/submit', async (request, response) => {
-    const token = readDraftToken(request);
-    if (!token) {
-      response.status(404).json({ error: 'Draft pendaftaran tidak ditemukan.' });
+  app.post('/api/registrations/lookup', async (request, response) => {
+    const rawLookupValue = request.body?.lookupValue ?? request.body?.registrationCode;
+    const lookupValue = typeof rawLookupValue === 'string' ? rawLookupValue.trim() : '';
+    const registrationCode = normalizeRegistrationCode(lookupValue);
+    const phoneCountry = typeof request.body?.phoneCountry === 'string' ? request.body.phoneCountry : 'ID';
+    const phoneVariants = getPhoneNumberVariants(request.body?.phone, phoneCountry);
+    if (!lookupValue || lookupValue.length > 150 || phoneVariants.length === 0) {
+      response.status(400).json({ error: 'Masukkan kode pendaftaran atau nama lengkap, serta nomor telepon yang valid.' });
       return;
     }
-    const tokenHash = hashToken(token);
-    const { data: draft, error } = await supabase.from('registration_drafts')
-      .select('id,unit_price_idr,travelers,registrant_name,phone,status,registration_code,invoice_number,submitted_amount_idr')
-      .eq('access_token_hash', tokenHash)
-      .in('status', ['draft', 'submitted'])
-      .gt('expires_at', new Date().toISOString())
+    const registrationColumns = 'registration_code,invoice_number,registrant_name,phone,package_name,departure,duration,travelers,submitted_amount_idr,payment_status,created_at,paid_at';
+    const { data: currentRegistration, error: currentError } = await supabase.from('registration_drafts')
+      .select(registrationColumns)
+      .eq('registration_code', registrationCode)
+      .in('phone', phoneVariants)
+      .eq('status', 'submitted')
       .maybeSingle();
-    if (error) throw error;
-    if (!draft) {
-      response.status(404).json({ error: 'Draft pendaftaran tidak ditemukan atau sudah kedaluwarsa.' });
-      return;
-    }
-    if (draft.status === 'submitted') {
-      response.json({
-        registration: {
-          registrationCode: draft.registration_code ?? draft.invoice_number,
-          amount: Number(draft.submitted_amount_idr),
-          status: 'submitted'
-        }
-      });
-      return;
-    }
-    if (!draft.registrant_name || !draft.phone) {
-      response.status(400).json({ error: 'Lengkapi nama pendaftar dan nomor WhatsApp sebelum mengirim pendaftaran.' });
-      return;
-    }
+    if (currentError) throw currentError;
 
-    const amount = Number(draft.unit_price_idr) * Number(draft.travelers);
-    if (!Number.isSafeInteger(amount) || amount < 1 || amount > 999_999_999_999) {
-      response.status(400).json({ error: 'Total harga pendaftaran tidak valid.' });
-      return;
-    }
-    const registrationCode = `SWM-${Date.now()}-${randomBytes(4).toString('hex').toUpperCase()}`;
-    const { data: updated, error: updateError } = await supabase.from('registration_drafts').update({
-      status: 'submitted',
-      invoice_number: registrationCode,
-      registration_code: registrationCode,
-      submitted_amount_idr: amount,
-      updated_at: new Date().toISOString()
-    }).eq('id', draft.id)
-      .eq('access_token_hash', tokenHash)
-      .eq('status', 'draft')
-      .select('id')
-      .maybeSingle();
-    if (updateError) throw updateError;
-
-    if (!updated) {
-      const { data: latest, error: latestError } = await supabase.from('registration_drafts')
-        .select('registration_code,invoice_number,submitted_amount_idr,status')
-        .eq('id', draft.id)
+    let data = currentRegistration;
+    if (!data) {
+      const { data: legacyRegistration, error: legacyError } = await supabase.from('registration_drafts')
+        .select(registrationColumns)
+        .eq('invoice_number', registrationCode)
+        .in('phone', phoneVariants)
+        .eq('status', 'submitted')
         .maybeSingle();
-      if (latestError) throw latestError;
-      if (latest?.status === 'submitted') {
-        response.json({
-          registration: {
-            registrationCode: latest.registration_code ?? latest.invoice_number,
-            amount: Number(latest.submitted_amount_idr),
-            status: 'submitted'
-          }
-        });
+      if (legacyError) throw legacyError;
+      data = legacyRegistration;
+    }
+    if (!data) {
+      const { data: phoneRegistrations, error: nameLookupError } = await supabase.from('registration_drafts')
+        .select(registrationColumns)
+        .in('phone', phoneVariants)
+        .eq('status', 'submitted');
+      if (nameLookupError) throw nameLookupError;
+
+      const normalizedName = normalizeRegistrantName(lookupValue);
+      const matchingRegistrations = (phoneRegistrations ?? [])
+        .filter(row => normalizeRegistrantName(row.registrant_name) === normalizedName);
+      if (matchingRegistrations.length > 1) {
+        response.status(409).json({ error: 'Nama dan nomor telepon cocok dengan lebih dari satu pendaftaran. Gunakan kode pendaftaran agar data yang tepat dapat ditampilkan.' });
         return;
       }
-      response.status(409).json({ error: 'Pendaftaran sedang diproses. Muat ulang halaman untuk melihat statusnya.' });
+      data = matchingRegistrations[0] ?? null;
+    }
+    if (!data) {
+      response.status(404).json({ error: 'Data tidak ditemukan. Periksa kembali kode pendaftaran atau nama lengkap, serta nomor telepon.' });
       return;
     }
-
-    response.status(201).json({
-      registration: { registrationCode, amount, status: 'submitted' }
-    });
+    response.json({ registration: toPublicRegistration(data) });
   });
 
   app.use('/api/admin', createAdminRouter({ supabase, secureCookies, jwtSecret }));

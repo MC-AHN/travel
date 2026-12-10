@@ -16,6 +16,7 @@ import {
   validatePackageContent
 } from './admin-validation.js';
 import { defaultPackages, defaultSiteContent } from '../src/cms/defaultContent.js';
+import { normalizePhoneNumber } from '../src/utils/phone-numbers.js';
 
 const paymentStatuses = new Set(['unpaid', 'paid', 'cancelled']);
 const mediaKeys = new Set(['image', 'src', 'poster', 'video', 'logo', 'symbol']);
@@ -80,11 +81,6 @@ function csvCell(value) {
   const text = String(value ?? '');
   const safeText = /^\s*[=+\-@]/.test(text) ? `'${text}` : text;
   return `"${safeText.replaceAll('"', '""')}"`;
-}
-
-function normalizePhone(value) {
-  const phone = value.replace(/[^\d+]/g, '');
-  return /^\+?\d{8,15}$/.test(phone) ? phone : null;
 }
 
 function isSameOrigin(request) {
@@ -287,7 +283,7 @@ export function createAdminRouter({
     }
 
     const name = typeof request.body?.name === 'string' ? request.body.name.trim() : '';
-    const phone = typeof request.body?.phone === 'string' ? normalizePhone(request.body.phone.trim()) : null;
+    const phone = normalizePhoneNumber(request.body?.phone, request.body?.phoneCountry);
     const note = typeof request.body?.note === 'string' ? request.body.note.trim() : '';
     const travelers = Number(request.body?.travelers);
     const packageId = Number(request.body?.packageId);

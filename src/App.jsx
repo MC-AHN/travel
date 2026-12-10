@@ -1,28 +1,18 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Headset, Volume2, VolumeX } from 'lucide-react';
-import { createWhatsAppHref, getSiteBasePath, isGalleryPage, isRegistrationPage } from './components/ui/common.jsx';
+import { createWhatsAppHref, getCurrentPageRoute, getSectionHref } from './components/ui/common.jsx';
 import Navbar from './components/layout/Navbar.jsx';
 import Footer from './components/layout/Footer.jsx';
-import GalleryPage from './components/pages/GalleryPage.jsx';
-import Hero from './components/sections/Hero.jsx';
-import TrustStrip from './components/sections/TrustStrip.jsx';
-import Services from './components/sections/Services.jsx';
-import Packages from './components/sections/Packages.jsx';
-import RegistrationForm from './components/sections/RegistrationForm.jsx';
-import DestinationMosaic from './components/sections/DestinationMosaic.jsx';
-import About from './components/sections/About.jsx';
-import GuideGallery from './components/sections/GuideGallery.jsx';
-import Benefits from './components/sections/Benefits.jsx';
-import PackageGuide from './components/sections/PackageGuide.jsx';
-import VisualItinerary from './components/sections/VisualItinerary.jsx';
-import Facilities from './components/sections/Facilities.jsx';
-import Preparation from './components/sections/Preparation.jsx';
-import Testimonials from './components/sections/Testimonials.jsx';
-import Articles from './components/sections/Articles.jsx';
-import FAQ from './components/sections/FAQ.jsx';
-import ContactBanner from './components/sections/ContactBanner.jsx';
-import AdminPage from './components/pages/AdminPage.jsx';
 import { SiteContentProvider, useSiteContent } from './cms/SiteContentContext.jsx';
+
+const GalleryPage = lazy(() => import('./components/pages/GalleryPage.jsx'));
+const RegistrationLookupPage = lazy(() => import('./components/pages/RegistrationLookupPage.jsx'));
+const HomePage = lazy(() => import('./components/pages/HomePage.jsx'));
+const AboutPage = lazy(() => import('./components/pages/AboutPage.jsx'));
+const PackagesPage = lazy(() => import('./components/pages/PackagesPage.jsx'));
+const Articles = lazy(() => import('./components/sections/Articles.jsx'));
+const RegistrationForm = lazy(() => import('./components/sections/RegistrationForm.jsx'));
+const AdminPage = lazy(() => import('./components/pages/AdminPage.jsx'));
 
 function shouldShowWelcomePoster() {
   try {
@@ -41,14 +31,33 @@ function rememberWelcomePosterDismissal() {
   }
 }
 
+function PageScrollManager({ route }) {
+  useEffect(() => {
+    const targetId = window.location.hash.slice(1);
+    const frame = requestAnimationFrame(() => {
+      if (!targetId || ['galeri', 'daftar', 'cek-pendaftaran', 'tentang'].includes(targetId)) {
+        window.scrollTo(0, 0);
+        return;
+      }
+
+      const target = document.getElementById(targetId);
+      if (target) target.scrollIntoView();
+      else window.scrollTo(0, 0);
+    });
+
+    return () => cancelAnimationFrame(frame);
+  }, [route]);
+
+  return null;
+}
+
 function PublicApp() {
   const { content } = useSiteContent();
   const [musicPlaying, setMusicPlaying] = useState(false);
   const [musicMuted, setMusicMuted] = useState(false);
   const [musicError, setMusicError] = useState(false);
   const [musicAutoplayBlocked, setMusicAutoplayBlocked] = useState(false);
-  const [galleryPage, setGalleryPage] = useState(isGalleryPage);
-  const [registrationPage, setRegistrationPage] = useState(isRegistrationPage);
+  const [route, setRoute] = useState(getCurrentPageRoute);
   const [welcomePosterOpen, setWelcomePosterOpen] = useState(shouldShowWelcomePoster);
   const audioRef = useRef(null);
   const posterCloseRef = useRef(null);
@@ -116,18 +125,9 @@ function PublicApp() {
   };
 
   useEffect(() => {
-    const syncPageWithLocation = () => {
-      setGalleryPage(isGalleryPage());
-      setRegistrationPage(isRegistrationPage());
-    };
-
+    const syncPageWithLocation = () => setRoute(getCurrentPageRoute());
     window.addEventListener('hashchange', syncPageWithLocation);
     window.addEventListener('popstate', syncPageWithLocation);
-
-    if (isGalleryPage() && (window.location.pathname.endsWith('/galeri') || window.location.search)) {
-      window.history.replaceState(null, '', `${getSiteBasePath()}#galeri`);
-      syncPageWithLocation();
-    }
 
     return () => {
       window.removeEventListener('hashchange', syncPageWithLocation);
@@ -135,28 +135,29 @@ function PublicApp() {
     };
   }, []);
 
-  useEffect(() => {
-    if (galleryPage || registrationPage) {
-      window.scrollTo(0, 0);
-      return;
-    }
-
-    const targetId = decodeURIComponent(window.location.hash.slice(1));
-    if (!targetId || targetId === 'galeri') {
-      window.scrollTo(0, 0);
-      return;
-    }
-
-    requestAnimationFrame(() => document.getElementById(targetId)?.scrollIntoView());
-  }, [galleryPage, registrationPage]);
+  const renderPage = () => {
+    if (route.type === 'gallery') return <GalleryPage />;
+    if (route.type === 'registrationLookup') return <main><RegistrationLookupPage /></main>;
+    if (route.type === 'registration') return <main><RegistrationForm /></main>;
+    if (route.type === 'packages') return <PackagesPage />;
+    if (route.type === 'about') return <AboutPage />;
+    if (route.type === 'articles') return <Articles variant="page" />;
+    if (route.type === 'article') return <Articles variant="detail" articleSlug={route.slug} />;
+    if (route.type === 'home') return <HomePage />;
+    return <main className="not-found-page">
+      <div className="container">
+        <h1>Halaman tidak ditemukan.</h1>
+        <a className="button button-primary" href={getSectionHref('beranda')}>Kembali ke Beranda</a>
+      </div>
+    </main>;
+  };
 
   return <>
     <Navbar />
-    {galleryPage
-      ? <GalleryPage />
-      : registrationPage
-        ? <main><RegistrationForm /></main>
-        : <main><Hero/><TrustStrip/><Services/><Packages/><Benefits/><DestinationMosaic/><About/><GuideGallery/><PackageGuide/><VisualItinerary/><Facilities/><Preparation/><Testimonials/><Articles/><FAQ/><ContactBanner/></main>}
+    <Suspense fallback={<main className="page-loading" aria-live="polite">Memuat halaman…</main>}>
+      {renderPage()}
+      <PageScrollManager route={route} />
+    </Suspense>
     <Footer />
     {welcomePosterOpen && <div className="welcome-poster-backdrop" role="presentation">
       <section className="welcome-poster-dialog" role="dialog" aria-modal="true" aria-labelledby="welcome-poster-hint">
@@ -206,6 +207,8 @@ function PublicApp() {
 }
 
 export default function App() {
-  if (window.location.pathname.startsWith('/admin')) return <AdminPage />;
+  if (window.location.pathname.startsWith('/admin')) {
+    return <Suspense fallback={<main className="page-loading" aria-live="polite">Memuat halaman…</main>}><AdminPage /></Suspense>;
+  }
   return <SiteContentProvider><PublicApp /></SiteContentProvider>;
 }

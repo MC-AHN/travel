@@ -1,13 +1,16 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { ArrowLeft, ArrowRight, Check, CheckCircle2 } from 'lucide-react';
-import { createWhatsAppHref, SectionHeading } from '../ui/common.jsx';
+import { createWhatsAppHref, getRegistrationLookupUrl, SectionHeading } from '../ui/common.jsx';
+import PhoneNumberField from '../ui/PhoneNumberField.jsx';
 import { useSiteContent } from '../../cms/SiteContentContext.jsx';
+import { defaultPhoneCountry, formatPhoneNumber } from '../../utils/phone-numbers.js';
 
 const steps = ['Paket', 'Data pendaftar', 'Tinjau'];
 const initialForm = {
   packageId: '',
   travelers: '1',
   name: '',
+  phoneCountry: defaultPhoneCountry,
   phone: '',
   note: ''
 };
@@ -32,100 +35,32 @@ export default function RegistrationForm() {
   const [step, setStep] = useState(0);
   const [previewComplete, setPreviewComplete] = useState(false);
   const [registrationResult, setRegistrationResult] = useState(null);
-  const [loadingDraft, setLoadingDraft] = useState(registrationApiEnabled);
-  const [savingDraft, setSavingDraft] = useState(false);
   const [submittingRegistration, setSubmittingRegistration] = useState(false);
   const [apiError, setApiError] = useState('');
 
   const selectedPackage = umrahPackages.find(item => String(item.id) === form.packageId);
-  const paymentConfirmationMessage = registrationResult ? [
-    'Assalamu’alaikum, saya ingin mengonfirmasi pembayaran pendaftaran.',
+  const whatsappReceiptMessage = registrationResult ? [
+    'Assalamu’alaikum, saya ingin mengirimkan struk pendaftaran.',
     `Nama: ${form.name}`,
     `Kode pendaftaran: ${registrationResult.registrationCode}`,
-    `Paket: ${selectedPackage ? formatPackageName(selectedPackage) : '—'}`,
-    `Jumlah jamaah: ${form.travelers}`,
-    `Nominal transfer: ${formatCurrency(registrationResult.amount)}`,
+    `Paket: ${registrationResult.packageName} — ${registrationResult.departure}`,
+    `Jumlah jamaah: ${registrationResult.travelers}`,
+    `Nominal: ${formatCurrency(registrationResult.amount)}`,
     '',
-    'Bukti transfer saya lampirkan pada chat ini. Mohon bantu periksa dan konfirmasi pembayaran saya. Terima kasih.'
+    `Lihat detail dan status pendaftaran: ${getRegistrationLookupUrl()}`,
+    '',
+    'Mohon bantu cek pendaftaran saya. Terima kasih.'
   ].join('\n') : '';
-
-  useEffect(() => {
-    if (!registrationApiEnabled) return undefined;
-    const controller = new AbortController();
-
-    const loadDraft = async () => {
-      try {
-        const response = await fetch('/api/registrations/draft', {
-          credentials: 'same-origin',
-          signal: controller.signal
-        });
-        if (response.status === 204) return;
-        const result = await response.json();
-        if (!response.ok) throw new Error(result.error || 'Draft pendaftaran gagal dimuat.');
-        if (controller.signal.aborted) return;
-
-        const registration = result.registration;
-        setForm({
-          packageId: registration.packageId,
-          travelers: registration.travelers,
-          name: registration.name,
-          phone: registration.phone,
-          note: registration.note
-        });
-        if (registration.status === 'submitted') {
-          setRegistrationResult({
-            registrationCode: registration.registrationCode,
-            amount: registration.amount
-          });
-          setPreviewComplete(true);
-        } else {
-          setStep(registration.name && registration.phone ? 2 : 1);
-        }
-      } catch (error) {
-        if (error instanceof Error && error.name === 'AbortError') return;
-        console.error('Unable to load registration draft:', error);
-        setApiError(error instanceof Error ? error.message : 'Draft pendaftaran gagal dimuat.');
-      } finally {
-        if (!controller.signal.aborted) setLoadingDraft(false);
-      }
-    };
-
-    void loadDraft();
-    return () => controller.abort();
-  }, []);
 
   const updateField = (event) => {
     const { name, value } = event.target;
     setForm(current => ({ ...current, [name]: value }));
   };
 
-  const saveDraft = async () => {
-    if (!registrationApiEnabled) return;
-    setSavingDraft(true);
-    setApiError('');
-    try {
-      const response = await fetch('/api/registrations/draft', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(form)
-      });
-      const result = response.status === 204 ? {} : await response.json();
-      if (!response.ok) throw new Error(result.error || 'Pendaftaran gagal disimpan.');
-    } catch (error) {
-      console.error('Unable to save registration draft:', error);
-      setApiError(error instanceof Error ? error.message : 'Pendaftaran gagal disimpan.');
-      throw error;
-    } finally {
-      setSavingDraft(false);
-    }
-  };
-
   const handleSubmit = async (event) => {
     event.preventDefault();
-    if (savingDraft || submittingRegistration || loadingDraft) return;
+    if (submittingRegistration) return;
     try {
-      await saveDraft();
       if (step < steps.length - 1) {
         setStep(current => current + 1);
         return;
@@ -136,8 +71,9 @@ export default function RegistrationForm() {
         setApiError('');
         const response = await fetch('/api/registrations/submit', {
           method: 'POST',
-          credentials: 'same-origin',
-          headers: { 'Content-Type': 'application/json' }
+          credentials: 'omit',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(form)
         });
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || 'Pendaftaran gagal dikirim.');
@@ -145,7 +81,9 @@ export default function RegistrationForm() {
         if (
           !submittedRegistration ||
           typeof submittedRegistration.registrationCode !== 'string' ||
-          !Number.isSafeInteger(submittedRegistration.amount)
+          !Number.isSafeInteger(submittedRegistration.amount) ||
+          typeof submittedRegistration.packageName !== 'string' ||
+          typeof submittedRegistration.departure !== 'string'
         ) throw new Error('Respons pendaftaran tidak valid. Silakan coba muat ulang halaman.');
         setRegistrationResult(submittedRegistration);
       }
@@ -175,10 +113,10 @@ export default function RegistrationForm() {
           center
         />
         <div className="registration-demo-notice" role="note">
-          <strong>{registrationApiEnabled ? 'Penyimpanan draft aktif' : 'Pratinjau form'}</strong>
+          <strong>{registrationApiEnabled ? 'Pendaftaran online aktif' : 'Pratinjau form'}</strong>
           <span>
             {registrationApiEnabled
-              ? 'Data disimpan saat Anda melanjutkan. Setelah dikirim, Anda akan menerima kode pendaftaran untuk konfirmasi ke admin.'
+              ? 'Data dikirim saat pendaftaran diselesaikan. Simpan kode pendaftaran untuk mengecek statusnya setelah halaman ditutup.'
               : 'Form belum terhubung ke server. Jangan masukkan data pribadi sungguhan.'}
           </span>
         </div>
@@ -207,33 +145,34 @@ export default function RegistrationForm() {
           })}
         </ol>
 
-        {loadingDraft ? <div className="registration-preview-result" role="status" aria-live="polite">
-          <p>Memeriksa draft pendaftaran…</p>
-        </div> : previewComplete ? <div className="registration-preview-result registration-confirmation" role="status" aria-live="polite">
+        {previewComplete ? <div className="registration-preview-result registration-confirmation" role="status" aria-live="polite">
           <CheckCircle2 size={38} aria-hidden="true" />
           <h3>{registrationResult ? 'Pendaftaran berhasil dikirim' : 'Pratinjau selesai'}</h3>
           {registrationResult ? <>
-            <p>Catat kode pendaftaran ini. Pembayaran belum terkonfirmasi sampai admin memeriksanya.</p>
+            <p>Simpan kode pendaftaran ini. Untuk melihat statusnya nanti, masukkan kode atau nama lengkap beserta nomor telepon yang digunakan di halaman cek pendaftaran.</p>
             <dl>
               <div><dt>Kode pendaftaran</dt><dd>{registrationResult.registrationCode}</dd></div>
-              <div><dt>Paket</dt><dd>{selectedPackage ? formatPackageName(selectedPackage) : '—'}</dd></div>
-              <div><dt>Jumlah jamaah</dt><dd>{form.travelers}</dd></div>
+              <div><dt>Nama pendaftar</dt><dd>{registrationResult.name}</dd></div>
+              <div><dt>Nomor telepon</dt><dd>{registrationResult.phone}</dd></div>
+              <div><dt>Paket</dt><dd>{registrationResult.packageName} — {registrationResult.departure}</dd></div>
+              <div><dt>Jumlah jamaah</dt><dd>{registrationResult.travelers}</dd></div>
               <div><dt>Total nominal</dt><dd>{formatCurrency(registrationResult.amount)}</dd></div>
-              <div><dt>Rekening transfer (contoh)</dt><dd>123456789</dd></div>
-              <div><dt>Atas nama (contoh)</dt><dd>Safar Wisata Madina</dd></div>
+              <div><dt>Status pembayaran</dt><dd>Belum dibayar</dd></div>
             </dl>
-            <p className="registration-dummy-warning" role="note">
-              Nomor rekening di atas hanya contoh/dummy untuk pengujian. Jangan transfer ke rekening tersebut.
-              Tanyakan rekening resmi melalui WhatsApp. Setelah transfer ke rekening resmi, lampirkan foto bukti secara manual di chat; WhatsApp tidak mengirimkan lampiran otomatis dari tombol ini.
+            <p className="registration-payment-notice" role="note">
+              Pembayaran dikonfirmasi manual. Minta rekening resmi melalui WhatsApp dan kirim bukti transfer di chat setelah pembayaran.
+              Tombol di bawah hanya menyiapkan pesan pendaftaran; Anda tetap perlu menekan Kirim di WhatsApp.
             </p>
             <a
               className="button button-primary"
-              href={createWhatsAppHref(content.site.whatsapp, paymentConfirmationMessage)}
+              href={createWhatsAppHref(content.site.whatsapp, whatsappReceiptMessage)}
               target="_blank"
               rel="noreferrer"
             >
-              Konfirmasi pembayaran ke Admin ({content.site.phoneDisplay})
+              Kirim struk ke WhatsApp ({content.site.phoneDisplay})
             </a>
+            <a className="registration-edit-link" href={getRegistrationLookupUrl()}>Cek detail dan status pendaftaran</a>
+            <button className="button button-outline" type="button" onClick={restartPreview}>Daftar lagi</button>
           </> : <>
             <p>Data tidak dikirim atau disimpan. Sambungkan API dan database untuk mendapatkan kode pendaftaran.</p>
             <button className="button button-outline" type="button" onClick={restartPreview}>Ulangi pratinjau</button>
@@ -286,15 +225,14 @@ export default function RegistrationForm() {
 
             <label className="registration-field">
               <span>Nomor WhatsApp</span>
-              <input
-                name="phone"
-                type="tel"
-                autoComplete="tel"
-                placeholder="Contoh: 08xxxxxxxxxx"
-                value={form.phone}
-                onChange={updateField}
+              <PhoneNumberField
+                country={form.phoneCountry}
+                number={form.phone}
+                onCountryChange={phoneCountry => setForm(current => ({ ...current, phoneCountry }))}
+                onNumberChange={phone => setForm(current => ({ ...current, phone }))}
                 required
               />
+              <small>Nomor Indonesia boleh dimasukkan dengan atau tanpa angka 0 di depan.</small>
             </label>
 
             <label className="registration-field">
@@ -316,7 +254,7 @@ export default function RegistrationForm() {
               <div><dt>Keberangkatan</dt><dd>{selectedPackage?.date ?? '—'}</dd></div>
               <div><dt>Jumlah jamaah</dt><dd>{form.travelers}</dd></div>
               <div><dt>Nama pendaftar</dt><dd>{form.name}</dd></div>
-              <div><dt>Nomor WhatsApp</dt><dd>{form.phone}</dd></div>
+              <div><dt>Nomor WhatsApp</dt><dd>{formatPhoneNumber(form.phone, form.phoneCountry)}</dd></div>
               {form.note && <div><dt>Catatan</dt><dd>{form.note}</dd></div>}
             </dl>
             <button className="registration-edit-link" type="button" onClick={() => setStep(0)}>Ubah pilihan paket</button>
@@ -327,11 +265,11 @@ export default function RegistrationForm() {
             {step > 0 && <button className="button button-outline" type="button" onClick={() => setStep(current => current - 1)}>
               <ArrowLeft size={17} /> Kembali
             </button>}
-            <button className="button button-primary registration-submit" type="submit" disabled={savingDraft || submittingRegistration || loadingDraft}>
-              {savingDraft ? 'Menyimpan…' : submittingRegistration ? 'Mengirim pendaftaran…' : step === steps.length - 1
+            <button className="button button-primary registration-submit" type="submit" disabled={submittingRegistration}>
+              {submittingRegistration ? 'Mengirim pendaftaran…' : step === steps.length - 1
                 ? registrationApiEnabled ? 'Kirim pendaftaran' : 'Selesaikan pratinjau'
                 : 'Selanjutnya'}
-              {!savingDraft && !submittingRegistration && step < steps.length - 1 && <ArrowRight size={17} />}
+              {!submittingRegistration && step < steps.length - 1 && <ArrowRight size={17} />}
             </button>
           </div>
           {apiError && <p className="registration-api-error" role="alert">{apiError}</p>}

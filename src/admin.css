@@ -397,6 +397,13 @@
   gap: 14px;
 }
 
+.admin-package-traveler-row {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: minmax(0, 2.2fr) minmax(105px, .8fr);
+  gap: 14px;
+}
+
 .admin-field {
   display: grid;
   min-width: 0;
@@ -852,6 +859,10 @@
   .admin-form-grid,
   .admin-content-fields {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .admin-package-traveler-row {
+    grid-template-columns: minmax(0, 2.2fr) minmax(105px, .8fr);
   }
 
   .admin-content-fields > .admin-content-group,

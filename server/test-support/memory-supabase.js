@@ -96,7 +96,7 @@ class MemoryQuery {
       const inserted = inputs.map(value => ({
         id: randomUUID(),
         created_at: new Date().toISOString(),
-        ...(this.table === 'registration_drafts' ? { status: 'draft' } : {}),
+        ...(this.table === 'registration_drafts' ? { status: 'draft', payment_status: 'unpaid' } : {}),
         ...value
       }));
       rows.push(...inserted);

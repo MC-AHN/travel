@@ -4,32 +4,92 @@ import { useSiteContent } from '../../cms/SiteContentContext.jsx';
 
 export const WA_NUMBER = '6282375101979';
 
-export function isGalleryPage() {
-  return /\/galeri\/?$/.test(window.location.pathname)
-    || window.location.hash === '#galeri'
-    || new URLSearchParams(window.location.search).get('page') === 'galeri';
-}
-
-export function isRegistrationPage() {
-  return window.location.hash === '#daftar'
-    || /\/daftar\/?$/.test(window.location.pathname);
-}
-
 export function getSiteBasePath() {
   const pathname = window.location.pathname;
-  const galleryPath = pathname.match(/^(.*\/)galeri\/?$/);
-  if (galleryPath) return galleryPath[1] || '/';
+  const pagePath = pathname.match(/^(.*?\/)(?:daftar|cek-pendaftaran|galeri|paket|tentang|artikel)(?:\/.*)?\/?$/);
+  if (pagePath) return pagePath[1] || '/';
   if (pathname.endsWith('/index.html')) return pathname.slice(0, -'index.html'.length) || '/';
   if (pathname.endsWith('/')) return pathname;
   return pathname.slice(0, pathname.lastIndexOf('/') + 1) || '/';
 }
 
+export function getPageHref(page) {
+  const path = page === 'beranda' ? '' : page;
+  return `${getSiteBasePath()}${path}`;
+}
+
+export function getRegistrationLookupHref() {
+  return getPageHref('cek-pendaftaran');
+}
+
+export function getRegistrationLookupUrl() {
+  return new URL(getRegistrationLookupHref(), window.location.origin).toString();
+}
+
 export function getGalleryHref() {
-  return '#galeri';
+  return getPageHref('galeri');
 }
 
 export function getSectionHref(section) {
-  return `#${section}`;
+  const basePath = getSiteBasePath();
+  const pageLinks = {
+    beranda: basePath,
+    layanan: `${basePath}tentang#layanan`,
+    paket: `${basePath}paket`,
+    daftar: `${basePath}daftar`,
+    'cek-pendaftaran': `${basePath}cek-pendaftaran`,
+    panduan: `${basePath}paket#panduan`,
+    tentang: `${basePath}tentang`,
+    artikel: `${basePath}artikel`,
+    konsultasi: `${basePath}tentang#konsultasi`,
+    persiapan: `${basePath}paket#persiapan`,
+    destinasi: `${basePath}galeri`
+  };
+  return pageLinks[section] ?? `${basePath}#${section}`;
+}
+
+export function getArticleSlug(article) {
+  return article.title
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '');
+}
+
+export function getArticleHref(article) {
+  return `${getPageHref('artikel')}/${getArticleSlug(article)}`;
+}
+
+export function getCurrentPageRoute() {
+  const basePath = getSiteBasePath();
+  const baseWithoutTrailingSlash = basePath === '/' ? '' : basePath.slice(0, -1);
+  const pathname = window.location.pathname.slice(baseWithoutTrailingSlash.length) || '/';
+  const normalizedPath = pathname.replace(/\/+$/, '') || '/';
+  const queryPage = new URLSearchParams(window.location.search).get('page');
+  const legacyHashRoutes = {
+    '#galeri': 'gallery',
+    '#daftar': 'registration',
+    '#cek-pendaftaran': 'registrationLookup',
+    '#tentang': 'about'
+  };
+  const legacyRoute = legacyHashRoutes[window.location.hash];
+
+  if (queryPage === 'galeri' || legacyRoute === 'gallery') return { type: 'gallery' };
+  if (legacyRoute === 'registration') return { type: 'registration' };
+  if (legacyRoute === 'registrationLookup') return { type: 'registrationLookup' };
+  if (legacyRoute === 'about') return { type: 'about' };
+  if (normalizedPath === '/' || normalizedPath === '/index.html') return { type: 'home' };
+  if (normalizedPath === '/daftar') return { type: 'registration' };
+  if (normalizedPath === '/cek-pendaftaran') return { type: 'registrationLookup' };
+  if (normalizedPath === '/galeri') return { type: 'gallery' };
+  if (normalizedPath === '/paket') return { type: 'packages' };
+  if (normalizedPath === '/tentang') return { type: 'about' };
+  if (normalizedPath === '/artikel') return { type: 'articles' };
+
+  const articleMatch = normalizedPath.match(/^\/artikel\/([^/]+)$/);
+  if (articleMatch) return { type: 'article', slug: articleMatch[1] };
+  return { type: 'notFound' };
 }
 
 export function createWhatsAppHref(phone, message) {

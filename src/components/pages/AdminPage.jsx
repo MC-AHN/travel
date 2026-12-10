@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowDown, ArrowUp, Check, Download, LogOut, Plus, Save, Search, Trash2, Upload, X } from 'lucide-react';
 import { createWhatsAppHref } from '../ui/common.jsx';
+import PhoneNumberField from '../ui/PhoneNumberField.jsx';
 import { supabaseBrowserClient } from '../../cms/supabaseClient.js';
+import { formatPhoneNumber, splitPhoneNumber } from '../../utils/phone-numbers.js';
 import '../../admin.css';
 
 const paymentStatusLabels = {
@@ -242,10 +244,12 @@ function RegistrationDetail({ registrationId, packages, onClose, onSaved }) {
     apiRequest(`registrations/${registrationId}`).then(detail => {
       if (!active) return;
       const item = detail.registration;
+      const phone = splitPhoneNumber(item.phone);
       setRegistration(item);
       setForm({
         name: item.registrant_name,
-        phone: item.phone,
+        phoneCountry: phone.country,
+        phone: phone.number,
         packageId: String(item.package_id),
         travelers: String(item.travelers),
         note: item.note ?? ''
@@ -331,15 +335,26 @@ function RegistrationDetail({ registrationId, packages, onClose, onSaved }) {
           <h3>Data pendaftar</h3>
           <div className="admin-form-grid">
             <label className="admin-field"><span>Nama</span><input name="name" value={form.name} onChange={updateForm} required maxLength={150} /></label>
-            <label className="admin-field"><span>Nomor WhatsApp</span><input name="phone" value={form.phone} onChange={updateForm} required maxLength={16} /></label>
-            <label className="admin-field"><span>Paket</span>
-              <select name="packageId" value={form.packageId} onChange={updateForm}>
-                {packages.filter(item => item.isActive && item.category === 'Umrah').map(item =>
-                  <option value={item.id} key={item.id}>{item.title} — {item.departure}</option>
-                )}
-              </select>
+            <label className="admin-field">
+              <span>Nomor WhatsApp</span>
+              <PhoneNumberField
+                country={form.phoneCountry}
+                number={form.phone}
+                onCountryChange={phoneCountry => setForm(current => ({ ...current, phoneCountry }))}
+                onNumberChange={phone => setForm(current => ({ ...current, phone }))}
+                required
+              />
             </label>
-            <label className="admin-field"><span>Jumlah jamaah</span><input name="travelers" type="number" min="1" max="100" value={form.travelers} onChange={updateForm} required /></label>
+            <div className="admin-package-traveler-row">
+              <label className="admin-field"><span>Paket</span>
+                <select name="packageId" value={form.packageId} onChange={updateForm}>
+                  {packages.filter(item => item.isActive && item.category === 'Umrah').map(item =>
+                    <option value={item.id} key={item.id}>{item.title} — {item.departure}</option>
+                  )}
+                </select>
+              </label>
+              <label className="admin-field"><span>Jumlah jamaah</span><input name="travelers" type="number" min="1" max="100" value={form.travelers} onChange={updateForm} required /></label>
+            </div>
             <label className="admin-field is-wide"><span>Catatan</span><textarea name="note" rows="3" maxLength={2000} value={form.note} onChange={updateForm} /></label>
           </div>
           <button className="admin-button admin-button-primary" type="submit" disabled={busy}><Save size={16} /> Simpan data pendaftar</button>
@@ -667,8 +682,8 @@ export default function AdminPage() {
             <thead><tr><th>Kode / Nama</th><th>Paket</th><th>Kontak</th><th>Nominal</th><th>Status</th><th>Tanggal</th><th></th></tr></thead>
             <tbody>{registrations.map(item => <tr key={item.id}>
               <td><strong>{item.registration_code}</strong><span>{item.registrant_name}</span></td>
-              <td>{item.package_name}<small>{item.departure}</small></td>
-              <td>{item.phone}</td>
+              <td>{item.package_name}<small>Keberangkatan: {item.departure}</small></td>
+              <td>{formatPhoneNumber(item.phone)}</td>
               <td>{new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(Number(item.submitted_amount_idr))}</td>
               <td><span className={`admin-status status-${item.payment_status}`}>{paymentStatusLabels[item.payment_status] ?? item.payment_status}</span></td>
               <td>{new Date(item.created_at).toLocaleDateString('id-ID')}</td>

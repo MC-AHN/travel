@@ -1,6 +1,6 @@
 # Alfajr × Jejak Imani × Ghufran
 
-Website React/Vite dengan API Express yang berjalan sebagai Vercel Function dan database Supabase. Fitur mencakup pendaftaran, dashboard admin, manajemen paket dan konten website, serta media website di Supabase Storage.
+Website React/Vite dengan API Express yang berjalan sebagai Vercel Function dan database Supabase. Fitur mencakup pendaftaran, pengecekan status pendaftaran, dashboard admin, manajemen paket dan konten website, serta media website di Supabase Storage.
 
 ## Menyiapkan Supabase
 
@@ -76,9 +76,15 @@ npm run build
 
 Supabase secret key hanya digunakan oleh API dan perintah admin/seed di server. Jangan mengirim key tersebut lewat chat atau memasukkannya ke repository. Deploy ulang setelah mengubah environment variable yang dipakai saat build.
 
+## Struktur halaman
+
+Beranda menjadi halaman utama untuk calon jamaah: Hero, ringkasan kepercayaan, layanan, preview paket, keunggulan, dokumentasi perjalanan, testimoni, FAQ, CTA konsultasi, dan teaser Galeri serta Artikel. Katalog lengkap beserta panduan perjalanan ada di `/paket`. Halaman `/tentang` berfokus pada profil dan cerita perusahaan, pendiri, legalitas, serta tim/mutawif. Halaman publik lainnya adalah `/daftar`, `/cek-pendaftaran`, `/galeri`, dan `/artikel`; setiap artikel memiliki URL `/artikel/<slug>`.
+
+Menu utama berisi Beranda, Paket, Daftar, Cek Pendaftaran, Galeri, Artikel, dan Tentang. Footer menyediakan Katalog Paket bersama tautan Tentang, Galeri, dan Artikel dalam bagian Informasi; ringkasan tiga tautan tersebut ditampilkan sebagai teks di samping Kontak. Halaman dimuat terpisah agar kode halaman lain tidak ikut dimuat saat membuka Beranda. Rute publik dan artikel langsung didukung melalui rewrite Vercel.
+
 ## Pendaftaran dan CMS
 
-API menyimpan draft pendaftaran, membuat kode pendaftaran saat submit, dan menghitung total di server. Pembayaran dikonfirmasi manual oleh admin. Dashboard dapat mengelola pendaftar, status pembayaran, paket, media website, galeri, dan artikel. Menu Galeri mendukung tambah/hapus foto atau video, mengganti file media, serta mengedit judul dan deskripsi. Unggahan media menggunakan signed upload ke Supabase Storage agar file tidak melewati batas ukuran request Vercel.
+Setiap submit langsung membuat satu pendaftaran terpisah di server dan menghasilkan kode enam digit dengan format `XXX-XXX`. Nomor telepon dapat dimasukkan dengan memilih negara (Indonesia `+62` sebagai default); server menormalkan nomor ke format internasional E.164 untuk penyimpanan dan pencarian. Tidak ada cookie pendaftaran; untuk melihat detail dan status pembayaran setelah halaman ditutup, buka `/cek-pendaftaran` lalu masukkan kode dan nomor telepon yang digunakan saat mendaftar. Tombol WhatsApp membuka chat dengan pesan struk yang sudah disiapkan, tetapi pesan tetap perlu dikirim oleh pengguna. Pembayaran dikonfirmasi manual oleh admin. Dashboard dapat mengelola pendaftar, status pembayaran, paket, media website, galeri, dan artikel. Menu Galeri mendukung tambah/hapus foto atau video, mengganti file media, serta mengedit judul dan deskripsi. Unggahan media menggunakan signed upload ke Supabase Storage agar file tidak melewati batas ukuran request Vercel.
 
 Login admin memakai satu JWT bertanda tangan per akun dengan masa berlaku 12 jam. Token JWT aktif disimpan pada baris admin—tidak dibuat baris sesi baru setiap login. Login baru menggantikan sesi sebelumnya; logout dan reset password mencabut sesi aktif. Isi JWT dapat dibaca pemegang token, tetapi klaimnya tidak dapat diubah tanpa signing secret. Karena token aktif tersimpan di database, lindungi akses dashboard Supabase dan secret key.
 

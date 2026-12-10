@@ -71,7 +71,17 @@ export const defaultSiteContent = {
     imageAlt: 'Poster akreditasi A PT Safar Wisata Madina tahun 2026',
     description: 'Berlokasi di Pesawaran, Lampung, Safar Wisata Madina hadir sebagai wasilah masyarakat menuju Baitullah melalui pelayanan yang mudah, pendampingan, dan nilai dakwah.',
     founder: 'Dr. (HC) Ikhwanul Mujahidin, Lc., M.Pd.',
-    founderDescription: 'Pendiri · Berpengalaman lebih dari 10 tahun sebagai muthawif'
+    founderDescription: 'Pendiri · Berpengalaman lebih dari 10 tahun sebagai muthawif',
+    storyEyebrow: 'CERITA PERUSAHAAN',
+    storyTitle: 'Berangkat dari niat dakwah,\nmenemani perjalanan ibadah.',
+    storyDescription: 'Safar Wisata Madina berupaya menjadi teman perjalanan jamaah, mulai dari mengenal program hingga kembali dari Tanah Suci.',
+    story: [
+      'Safar Wisata Madina hadir di Pesawaran, Lampung, dengan niat membantu masyarakat merencanakan perjalanan ibadah menuju Baitullah. Bagi kami, perjalanan tidak hanya tentang keberangkatan, tetapi juga tentang persiapan dan pendampingan yang menyertainya.',
+      'Sebelum memilih program, calon jamaah perlu memahami jadwal, fasilitas, dokumen, biaya, dan hal-hal lain yang memengaruhi perjalanan. Karena itu, kami berupaya menyampaikan informasi dengan jelas dan memberi ruang bagi jamaah untuk bertanya sebelum mengambil keputusan.',
+      'Dalam perjalanan, pembimbing dan tim pendamping membantu jamaah mengikuti tahapan program dengan lebih terarah. Kami terus berupaya menghadirkan pelayanan yang amanah dan bersahabat, dengan memperhatikan kebutuhan jamaah serta rincian pada program yang dipilih.'
+    ],
+    location: 'Pesawaran, Lampung',
+    license: 'Nomor izin PPIU: 07032300544950005'
   },
   benefits: {
     eyebrow: 'KEUNGGULAN SAFAR WISATA MADINA',
@@ -126,8 +136,8 @@ export const defaultSiteContent = {
     note: 'Urutan kota, agenda, dan durasi perjalanan mengikuti itinerary pada paket yang Anda pilih.',
     items: [
       { day: '01', title: 'Keberangkatan', place: 'Bandara & perjalanan menuju Arab Saudi', description: 'Pemeriksaan dokumen, koordinasi rombongan, dan perjalanan menuju kota tujuan.', image: 'https://images.unsplash.com/photo-1436491865332-7a61a109cc05?auto=format&fit=crop&w=700&q=80' },
-      { day: '02–03', title: 'Madinah', place: 'Masjid Nabawi dan kawasan sekitar', description: 'Waktu ibadah, pengenalan lokasi, dan agenda ziarah sesuai program.', image: 'https://images.unsplash.com/photo-1564769625905-50e93615e769?auto=format&fit=crop&w=700&q=80' },
-      { day: '04–07', title: 'Makkah', place: 'Masjidil Haram dan agenda umrah', description: 'Pelaksanaan ibadah umrah serta waktu istirahat dan kegiatan sesuai jadwal.', image: 'https://images.unsplash.com/photo-1591604129939-f1efa4d9f7fa?auto=format&fit=crop&w=700&q=80' },
+      { day: '02–03', title: 'Madinah', place: 'Masjid Nabawi dan kawasan sekitar', description: 'Waktu ibadah, pengenalan lokasi, dan agenda ziarah sesuai program.', image: '/assets/about/madinah-architecture-background.webp' },
+      { day: '04–07', title: 'Makkah', place: 'Masjidil Haram dan agenda umrah', description: 'Pelaksanaan ibadah umrah serta waktu istirahat dan kegiatan sesuai jadwal.', image: 'https://images.unsplash.com/photo-1564769625905-50e93615e769?auto=format&fit=crop&w=700&q=80' },
       { day: '08–09', title: 'Kepulangan', place: 'Persiapan kembali ke Indonesia', description: 'Pengecekan barang, koordinasi keberangkatan, dan perjalanan pulang.', image: 'https://images.unsplash.com/photo-1436491865332-7a61a109cc05?auto=format&fit=crop&w=700&q=80' }
     ]
   },
