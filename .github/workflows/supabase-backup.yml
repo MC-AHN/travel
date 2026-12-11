@@ -21,6 +21,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes postgresql-client rclone gpg
 
+      - name: Install Node dependencies
+        run: npm ci
+
       - name: Build backup directory
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
