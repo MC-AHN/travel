@@ -104,7 +104,7 @@ Konfigurasi rahasia GitHub yang dibutuhkan pada repository:
 - `BACKUP_PASSPHRASE`: password panjang untuk enkripsi GPG.
 - `RCLONE_CONFIG`: konfigurasi rclone untuk remote bernama `gdrive` yang mengarah ke folder Drive pribadi.
 
-Rclone sebaiknya mengunggah ke folder Drive bernama `AlfajrBackups/supabase`. Workflow publik tidak menyimpan dump mentah atau secret di kode. Retensi otomatis menghapus arsip Google Drive yang lebih tua dari 30 hari.
+Rclone mengunggah ke folder Drive bernama `WisataSafarMadinaBackups/supabase`. Workflow publik tidak menyimpan dump mentah atau secret di kode. Retensi otomatis menghapus arsip Google Drive yang lebih tua dari 30 hari.
 
 ### Memulihkan backup
 

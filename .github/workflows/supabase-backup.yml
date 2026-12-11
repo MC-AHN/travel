@@ -70,12 +70,12 @@ jobs:
 
       - name: Upload encrypted backup
         run: |
-          rclone copy "$BACKUP_FILE" gdrive:AlfajrBackups/supabase/ \
+          rclone copy "$BACKUP_FILE" gdrive:WisataSafarMadinaBackups/supabase/ \
             --config "$HOME/.config/rclone/rclone.conf"
 
       - name: Apply retention
         run: |
-          rclone delete gdrive:AlfajrBackups/supabase/ \
+          rclone delete gdrive:WisataSafarMadinaBackups/supabase/ \
             --config "$HOME/.config/rclone/rclone.conf" \
             --min-age 30d \
             --include "*.gpg"
