@@ -10,6 +10,8 @@
     "dev": "node server/dev.js",
     "start": "node server/start.js",
     "build": "vite build",
+    "dev:cloudflare": "npm run build && wrangler dev",
+    "deploy:cloudflare": "npm run build && wrangler deploy",
     "preview": "vite preview",
     "test": "node --test",
     "db:seed": "node server/seed.js",
@@ -28,5 +30,8 @@
     "react": "latest",
     "react-dom": "latest",
     "vite": "latest"
+  },
+  "devDependencies": {
+    "wrangler": "^4.173.0"
   }
 }

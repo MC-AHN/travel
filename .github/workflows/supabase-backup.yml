@@ -1,0 +1,78 @@
+name: Backup Supabase to Google Drive
+
+on:
+  schedule:
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install backup tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes postgresql-client rclone gpg
+
+      - name: Build backup directory
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: |
+          mkdir -p backup/database backup/storage
+          node scripts/backup-supabase-storage.mjs backup/storage
+
+      - name: Dump public database
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          pg_dump \
+            --format=custom \
+            --no-owner \
+            --no-acl \
+            --schema=public \
+            --dbname="$SUPABASE_DB_URL" \
+            --file=backup/database/public.dump
+
+      - name: Create manifest
+        run: |
+          node -e "const fs=require('fs');fs.writeFileSync('backup/manifest.json',JSON.stringify({createdAt:new Date().toISOString(),database:{file:'database/public.dump'},storage:{directory:'storage'}},null,2))"
+
+      - name: Encrypt backup archive
+        env:
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          export date_stamp="$(date -u +%Y-%m-%dT%H-%M-%SZ)"
+          tar -C backup -czf "/tmp/${date_stamp}-supabase.tar.gz" .
+          gpg --batch --yes --pinentry-mode loopback --passphrase "$BACKUP_PASSPHRASE" \
+            --symmetric --cipher-algo AES256 \
+            --output "/tmp/${date_stamp}-supabase.tar.gz.gpg" \
+            "/tmp/${date_stamp}-supabase.tar.gz"
+          echo "BACKUP_FILE=/tmp/${date_stamp}-supabase.tar.gz.gpg" >> "$GITHUB_ENV"
+
+      - name: Configure Google Drive
+        env:
+          RCLONE_CONFIG: ${{ secrets.RCLONE_CONFIG }}
+        run: |
+          mkdir -p "$HOME/.config/rclone"
+          printf '%s' "$RCLONE_CONFIG" > "$HOME/.config/rclone/rclone.conf"
+          chmod 600 "$HOME/.config/rclone/rclone.conf"
+
+      - name: Upload encrypted backup
+        run: |
+          rclone copy "$BACKUP_FILE" gdrive:AlfajrBackups/supabase/ \
+            --config "$HOME/.config/rclone/rclone.conf"
+
+      - name: Apply retention
+        run: |
+          rclone delete gdrive:AlfajrBackups/supabase/ \
+            --config "$HOME/.config/rclone/rclone.conf" \
+            --min-age 30d \
+            --include "*.gpg"

@@ -1,6 +1,6 @@
 # Alfajr × Jejak Imani × Ghufran
 
-Website React/Vite dengan API Express yang berjalan sebagai Vercel Function dan database Supabase. Fitur mencakup pendaftaran, pengecekan status pendaftaran, dashboard admin, manajemen paket dan konten website, serta media website di Supabase Storage.
+Website React/Vite dengan API Express, database Supabase, dan konfigurasi deploy untuk Vercel maupun Cloudflare Workers. Fitur mencakup pendaftaran, pengecekan status pendaftaran, dashboard admin, manajemen paket dan konten website, serta media website di Supabase Storage.
 
 ## Menyiapkan Supabase
 
@@ -76,6 +76,61 @@ npm run build
 
 Supabase secret key hanya digunakan oleh API dan perintah admin/seed di server. Jangan mengirim key tersebut lewat chat atau memasukkannya ke repository. Deploy ulang setelah mengubah environment variable yang dipakai saat build.
 
+Vercel Hobby hanya untuk penggunaan personal atau non-komersial menurut [ketentuan Vercel](https://vercel.com/legal/terms#hobby-plan). Untuk website bisnis, gunakan paket yang mengizinkan penggunaan komersial.
+
+## Deploy ke Cloudflare Workers
+
+Worker menyajikan file statis hasil build dan menjalankan API Express pada rute `/api/*`. Cloudflare Free dapat dipakai untuk website komersial, tetapi ketentuannya melarang pengumpulan data kartu kredit pada properti web yang menerima layanan Free. Aplikasi ini tidak mengumpulkan data kartu dan pembayaran saat ini diverifikasi manual.
+
+1. Buat akun Cloudflare, pasang Wrangler dengan `npm install`, lalu login melalui `npx wrangler login`.
+2. Isi `.env` memakai URL Supabase dan publishable key seperti pada bagian **Menyiapkan Supabase**. Nilai ini digunakan saat Vite membangun bundle browser; jangan masukkan secret key ke nilai berawalan `VITE_`.
+3. Deploy dengan `npm run deploy:cloudflare`. Wrangler akan membuat Worker bernama `safar-wisata-madina-site` dan alamat `workers.dev`.
+4. Di pengaturan Worker, tambahkan `SUPABASE_URL` dan `SUPABASE_SECRET_KEY` sebagai **secrets**. Alternatifnya, jalankan `npx wrangler secret put SUPABASE_URL` dan `npx wrangler secret put SUPABASE_SECRET_KEY`; masukkan nilai saat diminta, bukan sebagai argumen perintah.
+5. Deploy ulang setelah menambahkan secrets. Pastikan `/api/health` mengembalikan `{"status":"ok"}` dan uji pendaftaran serta login admin sebelum membagikan situs.
+
+Untuk pengujian lokal, buat file `.dev.vars` (file ini diabaikan Git) dengan `SUPABASE_URL` dan `SUPABASE_SECRET_KEY`, lalu jalankan `npm run dev:cloudflare`. Jangan menaruh secret di konfigurasi `wrangler.jsonc`.
+
+Cloudflare Free membatasi pemanggilan Worker; file statis tidak memakai kuota request Worker. Supabase Free juga dapat menjeda project yang tidak aktif selama seminggu, membatasi ukuran database 500 MB dan Storage 1 GB, serta tidak menyediakan backup database terkelola. Paket gratis cocok untuk mulai dan uji trafik kecil, tetapi tidak memberi SLA atau jaminan kesiapan operasional untuk layanan komersial penting.
+
+## Backup ke Google Drive
+
+GitHub Actions membuat backup setiap hari pukul 02:00 UTC lalu mengirim arsip terenkripsi ke Google Drive. Backup mencakup dump skema dan data PostgreSQL dari schema `public` serta semua objek pada bucket Supabase `site-media`. Arsip GPG hanya dapat dibuka memakai `BACKUP_PASSPHRASE`.
+
+Konfigurasi rahasia GitHub yang dibutuhkan pada repository:
+
+- `SUPABASE_DB_URL`: connection string database PostgreSQL.
+- `SUPABASE_URL`: URL project Supabase.
+- `SUPABASE_SECRET_KEY`: secret key server.
+- `BACKUP_PASSPHRASE`: password panjang untuk enkripsi GPG.
+- `RCLONE_CONFIG`: konfigurasi rclone untuk remote bernama `gdrive` yang mengarah ke folder Drive pribadi.
+
+Rclone sebaiknya mengunggah ke folder Drive bernama `AlfajrBackups/supabase`. Workflow publik tidak menyimpan dump mentah atau secret di kode. Retensi otomatis menghapus arsip Google Drive yang lebih tua dari 30 hari.
+
+### Memulihkan backup
+
+1. Unduh satu file `.tar.gz.gpg` dari Drive. Gunakan komputer tepercaya dengan GPG dan PostgreSQL client terpasang.
+2. Dekripsi arsip dengan passphrase backup, lalu ekstrak:
+
+   ```bash
+   BACKUP_FILE="/path/to/backup.tar.gz.gpg"
+   gpg --output backup.tar.gz --decrypt "$BACKUP_FILE"
+   mkdir -p restored
+   tar -xzf backup.tar.gz -C restored
+   ```
+
+3. Buat project Supabase baru dan jalankan migration di `supabase/migrations/` berurutan untuk menyiapkan tabel, function, akses server, dan bucket `site-media`.
+4. Pulihkan data database menggunakan connection string project baru:
+
+   ```bash
+   pg_restore --data-only --no-owner --no-acl \
+     --dbname="$NEW_SUPABASE_DB_URL" \
+     restored/database/public.dump
+   ```
+
+5. Unggah kembali isi `restored/storage/` ke bucket `site-media` dengan mempertahankan struktur folder dan nama file. Setelah itu set `SUPABASE_URL`, publishable key, dan secret key baru pada Cloudflare Worker, lalu deploy ulang.
+
+Lakukan uji pemulihan ke project terpisah sebelum mengandalkan backup untuk insiden sungguhan. Jadwal harian berarti perubahan sejak backup terakhir mungkin hilang (hingga sekitar 24 jam). Passphrase tidak dapat dipulihkan dari Drive atau GitHub; simpan terpisah di password manager.
+
 ## Deploy ke DirectAdmin
 
 Branch ini dapat dijalankan sebagai aplikasi Node.js mandiri di DirectAdmin:
@@ -105,6 +160,14 @@ Setiap submit langsung membuat satu pendaftaran terpisah di server dan menghasil
 Login admin memakai satu JWT bertanda tangan per akun dengan masa berlaku 12 jam. Token JWT aktif disimpan pada baris admin—tidak dibuat baris sesi baru setiap login. Login baru menggantikan sesi sebelumnya; logout dan reset password mencabut sesi aktif. Isi JWT dapat dibaca pemegang token, tetapi klaimnya tidak dapat diubah tanpa signing secret. Karena token aktif tersimpan di database, lindungi akses dashboard Supabase dan secret key.
 
 Dashboard mengelola pendaftar, paket beserta fasilitas, penggantian foto/video yang sudah dipakai website, dan artikel. Teks website selain data paket dan artikel tidak dapat diedit lewat dashboard. Perubahan status pembayaran tidak menyimpan tabel riwayat; migration autentikasi juga menghapus tabel `admin_sessions` lama.
+
+## Backup database dan media
+
+Supabase Free tidak menyediakan backup database terjadwal yang dapat diunduh. Sebelum menerima pendaftaran sungguhan, buat ekspor logis rutin—setiap hari jika ada transaksi, atau setidaknya setiap minggu—menggunakan [panduan backup/restore resmi Supabase](https://supabase.com/docs/guides/platform/migrating-within-supabase/backup-restore#back-up-database-using-the-cli). Panduan tersebut memakai Supabase CLI dan Docker serta mengekspor role, skema, dan data secara terpisah.
+
+Simpan hasil backup di lokasi privat di luar repository, batasi aksesnya, enkripsi sebelum mengunggah ke penyimpanan lain, dan uji pemulihan berkala ke project Supabase terpisah. Ekspor berisi nama, nomor WhatsApp, catatan, dan data pendaftaran jamaah; jangan commit, kirim lewat chat, atau taruh di bucket publik.
+
+Dump database tidak mencakup isi file pada Supabase Storage. Salin juga objek bucket `site-media` ke penyimpanan privat terpisah; backup hanya metadata tabel tidak dapat memulihkan foto/video yang terhapus. Simpan migration SQL di Git sebagai backup struktur skema, bukan sebagai pengganti backup data pelanggan. Supabase Pro menyertakan backup harian database dengan retensi 7 hari, tetapi file Storage tetap perlu dicadangkan terpisah.
 
 Sebelum menerima pendaftaran sungguhan, pastikan informasi paket, nomor WhatsApp, rekening, dan konten lain telah dikonfirmasi perusahaan. Data pembayaran tetap memerlukan verifikasi admin.
 
