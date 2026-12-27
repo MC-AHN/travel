@@ -33,6 +33,12 @@ function normalizeRegistrantName(value) {
   return value.trim().replace(/\s+/g, ' ').toLocaleLowerCase();
 }
 
+function isValidDate(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
 function maskPhone(phone) {
   const value = String(phone ?? '');
   const digits = value.replace(/\D/g, '');
@@ -71,8 +77,43 @@ async function validateRegistrationInput(body, supabase) {
   }
 
   const travelers = Number(body.travelers);
-  if (!Number.isSafeInteger(travelers) || travelers < 1 || travelers > 2147483647) {
+  if (!Number.isSafeInteger(travelers) || travelers < 1 || travelers > 100) {
     return { error: 'Jumlah jamaah tidak valid.' };
+  }
+  if (!Array.isArray(body.travelersData) || body.travelersData.length !== travelers) {
+    return { error: 'Lengkapi data identitas untuk setiap jamaah.' };
+  }
+  const travelersData = [];
+  for (const [index, traveler] of body.travelersData.entries()) {
+    const name = typeof traveler?.name === 'string' ? traveler.name.trim().replace(/\s+/g, ' ') : '';
+    const gender = traveler?.gender;
+    const birthDate = traveler?.birthDate;
+    const passportNumber = typeof traveler?.passportNumber === 'string' ? traveler.passportNumber.trim().toUpperCase() : '';
+    const passportExpiry = typeof traveler?.passportExpiry === 'string' ? traveler.passportExpiry.trim() : '';
+    const healthNotes = typeof traveler?.healthNotes === 'string' ? traveler.healthNotes.trim() : '';
+    if (!name || name.length > 150 || !['male', 'female'].includes(gender) || !isValidDate(birthDate)) {
+      return { error: `Lengkapi nama, jenis kelamin, dan tanggal lahir jamaah ${index + 1}.` };
+    }
+    if (birthDate > new Date().toISOString().slice(0, 10)) {
+      return { error: `Tanggal lahir jamaah ${index + 1} tidak boleh di masa depan.` };
+    }
+    if (passportNumber.length > 20 || (passportNumber && !/^[A-Z0-9 ]+$/.test(passportNumber))) {
+      return { error: `Nomor paspor jamaah ${index + 1} tidak valid.` };
+    }
+    if (passportExpiry && !isValidDate(passportExpiry)) {
+      return { error: `Tanggal berlaku paspor jamaah ${index + 1} tidak valid.` };
+    }
+    if (healthNotes.length > 500) {
+      return { error: `Catatan kesehatan jamaah ${index + 1} maksimal 500 karakter.` };
+    }
+    travelersData.push({
+      name,
+      gender,
+      birthDate,
+      passportNumber: passportNumber || null,
+      passportExpiry: passportExpiry || null,
+      healthNotes: healthNotes || null
+    });
   }
 
   const name = typeof body.name === 'string' ? body.name.trim() : '';
@@ -103,6 +144,7 @@ async function validateRegistrationInput(body, supabase) {
       duration: packageItem.duration ?? '',
       unitPriceIdr,
       travelers,
+      travelersData,
       name: name || null,
       phone: phone || null,
       note: note || null
@@ -162,6 +204,7 @@ export function createApp({
         duration: draft.duration,
         unit_price_idr: draft.unitPriceIdr,
         travelers: draft.travelers,
+        travelers_data: draft.travelersData,
         registrant_name: draft.name,
         phone: draft.phone,
         note: draft.note,

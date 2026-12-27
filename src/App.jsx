@@ -52,15 +52,23 @@ function PageScrollManager({ route }) {
 }
 
 function PublicApp() {
-  const { content } = useSiteContent();
+  const { content, packages } = useSiteContent();
   const [musicPlaying, setMusicPlaying] = useState(false);
   const [musicMuted, setMusicMuted] = useState(false);
   const [musicError, setMusicError] = useState(false);
   const [musicAutoplayBlocked, setMusicAutoplayBlocked] = useState(false);
   const [route, setRoute] = useState(getCurrentPageRoute);
-  const [welcomePosterOpen, setWelcomePosterOpen] = useState(shouldShowWelcomePoster);
+  const [welcomePosterOpen, setWelcomePosterOpen] = useState(false);
   const audioRef = useRef(null);
   const posterCloseRef = useRef(null);
+  const welcomePosterPackage = packages.find(
+    item => item.id === Number(content.welcomePoster?.packageId)
+  );
+  const welcomePosterImage = welcomePosterPackage?.image;
+
+  useEffect(() => {
+    setWelcomePosterOpen(Boolean(welcomePosterImage) && shouldShowWelcomePoster());
+  }, [welcomePosterImage]);
 
   useEffect(() => {
     if (!welcomePosterOpen) return;
@@ -159,7 +167,7 @@ function PublicApp() {
       <PageScrollManager route={route} />
     </Suspense>
     <Footer />
-    {welcomePosterOpen && <div className="welcome-poster-backdrop" role="presentation">
+    {welcomePosterOpen && welcomePosterImage && <div className="welcome-poster-backdrop" role="presentation">
       <section className="welcome-poster-dialog" role="dialog" aria-modal="true" aria-labelledby="welcome-poster-hint">
         <button
           ref={posterCloseRef}
@@ -171,10 +179,10 @@ function PublicApp() {
           <span aria-hidden="true">×</span>
         </button>
         <img
-          src={content.welcomePoster.image}
-          alt={content.welcomePoster.alt}
+          src={welcomePosterImage}
+          alt={welcomePosterPackage.title}
         />
-        <p id="welcome-poster-hint">{content.welcomePoster.message}</p>
+        <p id="welcome-poster-hint">{content.welcomePoster?.message}</p>
       </section>
     </div>}
     <audio

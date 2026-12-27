@@ -9,7 +9,6 @@ import {
   verifyAdminToken
 } from './admin-auth.js';
 import {
-  isValidDriveFileUrl,
   isSafePublicUrl,
   validateArticleContent,
   validateGalleryItem,
@@ -19,7 +18,7 @@ import { defaultPackages, defaultSiteContent } from '../src/cms/defaultContent.j
 import { normalizePhoneNumber } from '../src/utils/phone-numbers.js';
 
 const paymentStatuses = new Set(['unpaid', 'paid', 'cancelled']);
-const mediaKeys = new Set(['image', 'src', 'poster', 'video', 'logo', 'symbol']);
+const mediaKeys = new Set(['image', 'src', 'poster', 'video', 'logo', 'symbol', 'backgroundmusic']);
 const uploadTypes = new Map([
   ['image/jpeg', { extension: 'jpg', signature: bytes => bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff }],
   ['image/png', { extension: 'png', signature: bytes => bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) }],
@@ -31,8 +30,15 @@ const uploadTypes = new Map([
       || (bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0)
   }]
 ]);
+const paymentProofTypes = new Map([
+  ['image/jpeg', { extension: 'jpg', signature: bytes => bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff }],
+  ['image/png', { extension: 'png', signature: bytes => bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) }],
+  ['image/webp', { extension: 'webp', signature: bytes => bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP' }],
+  ['application/pdf', { extension: 'pdf', signature: bytes => bytes.toString('ascii', 0, 5) === '%PDF-' }]
+]);
 const maximumImageBytes = 15 * 1024 * 1024;
 const maximumVideoBytes = 150 * 1024 * 1024;
+const maximumPaymentProofBytes = 15 * 1024 * 1024;
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function assertNoError(error) {
@@ -45,7 +51,14 @@ async function readSiteContent(supabase) {
     .eq('id', 1)
     .maybeSingle();
   assertNoError(error);
-  return data?.content_json ?? defaultSiteContent;
+  return normalizeSiteContent(data?.content_json ?? defaultSiteContent);
+}
+
+function normalizeSiteContent(content) {
+  const welcomePoster = { ...(content.welcomePoster ?? {}) };
+  delete welcomePoster.image;
+  delete welcomePoster.alt;
+  return { ...content, welcomePoster };
 }
 
 function validateMediaOnly(current, updated, key = '') {
@@ -75,6 +88,76 @@ async function writeSiteContent(supabase, content, adminId) {
     updated_at: new Date().toISOString()
   }, { onConflict: 'id' });
   assertNoError(error);
+}
+
+function withWelcomePosterPackage(content, packageId) {
+  const welcomePoster = { ...(content.welcomePoster ?? {}) };
+  if (packageId === null) {
+    delete welcomePoster.packageId;
+  } else {
+    welcomePoster.packageId = packageId;
+  }
+  return { ...content, welcomePoster };
+}
+
+async function clearWelcomePosterPackagePin(supabase, packageId, adminId) {
+  const content = await readSiteContent(supabase);
+  if (Number(content.welcomePoster?.packageId) !== packageId) return;
+  await writeSiteContent(supabase, withWelcomePosterPackage(content, null), adminId);
+}
+
+function collectStringValues(value, result = []) {
+  if (typeof value === 'string') {
+    result.push(value);
+  } else if (Array.isArray(value)) {
+    value.forEach(item => collectStringValues(item, result));
+  } else if (value && typeof value === 'object') {
+    Object.values(value).forEach(item => collectStringValues(item, result));
+  }
+  return result;
+}
+
+function getPublicStoragePath(value) {
+  if (typeof value !== 'string') return null;
+  try {
+    const pathname = new URL(value).pathname;
+    const marker = '/storage/v1/object/public/site-media/';
+    const markerIndex = pathname.indexOf(marker);
+    if (markerIndex < 0) return null;
+    return pathname.slice(markerIndex + marker.length)
+      .split('/')
+      .map(segment => decodeURIComponent(segment))
+      .join('/');
+  } catch {
+    return null;
+  }
+}
+
+async function listStorageObjects(storage, prefix = '') {
+  const objects = [];
+  let offset = 0;
+  while (true) {
+    const { data, error } = await storage.list(prefix, {
+      limit: 1000,
+      offset,
+      sortBy: { column: 'name', order: 'asc' }
+    });
+    assertNoError(error);
+    if (!data?.length) break;
+
+    for (const item of data) {
+      const path = prefix ? `${prefix}/${item.name}` : item.name;
+      if (item.id === null) {
+        objects.push(...await listStorageObjects(storage, path));
+      } else {
+        objects.push({ ...item, path });
+      }
+    }
+
+    if (data.length < 1000) break;
+    offset += 1000;
+  }
+  return objects;
 }
 
 function csvCell(value) {
@@ -199,22 +282,203 @@ export function createAdminRouter({
 
   router.use(requireAdmin);
 
+  router.get('/media', async (_request, response) => {
+    const [storageObjects, mediaResult, content, packagesResult] = await Promise.all([
+      listStorageObjects(supabase.storage.from('site-media')),
+      supabase.from('site_media')
+        .select('id,stored_name,original_name,mime_type,byte_size,public_url,created_at'),
+      readSiteContent(supabase),
+      supabase.from('site_packages').select('content_json')
+    ]);
+    assertNoError(mediaResult.error);
+    assertNoError(packagesResult.error);
+
+    const metadataByPath = new Map((mediaResult.data ?? []).map(item => [item.stored_name, item]));
+    const references = [
+      ...collectStringValues(content),
+      ...(packagesResult.data ?? []).flatMap(row => collectStringValues(row.content_json))
+    ];
+    const referencedUrls = new Set(references);
+    const referencedPaths = new Set(references.map(getPublicStoragePath).filter(Boolean));
+    const bucket = supabase.storage.from('site-media');
+    response.json({
+      assets: storageObjects.map(item => {
+        const metadata = metadataByPath.get(item.path);
+        const { data } = bucket.getPublicUrl(item.path);
+        return {
+          id: metadata?.id ?? null,
+          path: item.path,
+          originalName: metadata?.original_name ?? item.name,
+          mimeType: metadata?.mime_type ?? item.metadata?.mimetype ?? '',
+          byteSize: Number(metadata?.byte_size ?? item.metadata?.size ?? 0),
+          url: metadata?.public_url ?? data.publicUrl,
+          createdAt: metadata?.created_at ?? item.created_at ?? null,
+          isReferenced: referencedUrls.has(metadata?.public_url ?? data.publicUrl) || referencedPaths.has(item.path)
+        };
+      })
+    });
+  });
+
+  router.delete('/media/object', async (request, response) => {
+    const objectPath = typeof request.body?.path === 'string' ? request.body.path : '';
+    if (!objectPath || objectPath.length > 1024 ||
+      objectPath.startsWith('/') ||
+      objectPath.split('/').some(segment => !segment || segment === '.' || segment === '..' || segment.includes('\\'))) {
+      response.status(400).json({ error: 'Jalur aset tidak valid.' });
+      return;
+    }
+
+    const [storageObjects, content, packagesResult] = await Promise.all([
+      listStorageObjects(supabase.storage.from('site-media')),
+      readSiteContent(supabase),
+      supabase.from('site_packages').select('content_json')
+    ]);
+    assertNoError(packagesResult.error);
+    if (!storageObjects.some(item => item.path === objectPath)) {
+      response.status(404).json({ error: 'Aset tidak ditemukan di Storage.' });
+      return;
+    }
+
+    const references = [
+      ...collectStringValues(content),
+      ...(packagesResult.data ?? []).flatMap(row => collectStringValues(row.content_json))
+    ];
+    if (references.some(value => getPublicStoragePath(value) === objectPath)) {
+      response.status(409).json({ error: 'Aset masih digunakan. Ganti atau hapus referensinya di CMS sebelum menghapus file.' });
+      return;
+    }
+
+    const { error: metadataError } = await supabase.from('site_media')
+      .delete()
+      .eq('stored_name', objectPath);
+    assertNoError(metadataError);
+    const { error: storageError } = await supabase.storage.from('site-media').remove([objectPath]);
+    assertNoError(storageError);
+    response.json({ message: 'Aset berhasil dihapus dari Storage.' });
+  });
+
+  router.get('/payment-proofs', async (_request, response) => {
+    const [storageObjects, filesResult, registrationsResult] = await Promise.all([
+      listStorageObjects(supabase.storage.from('payment-proofs')),
+      supabase.from('payment_proof_media')
+        .select('id,stored_name,original_name,mime_type,byte_size,created_at'),
+      supabase.from('registration_drafts').select('proof_storage_path')
+    ]);
+    assertNoError(filesResult.error);
+    assertNoError(registrationsResult.error);
+    const referencedPaths = new Set((registrationsResult.data ?? [])
+      .map(registration => registration.proof_storage_path)
+      .filter(Boolean));
+    const metadataByPath = new Map((filesResult.data ?? []).map(file => [file.stored_name, file]));
+    response.json({
+      assets: storageObjects.map(item => {
+        const metadata = metadataByPath.get(item.path);
+        return {
+          id: metadata?.id ?? null,
+          path: item.path,
+          originalName: metadata?.original_name ?? item.name,
+          mimeType: metadata?.mime_type ?? item.metadata?.mimetype ?? '',
+          byteSize: Number(metadata?.byte_size ?? item.metadata?.size ?? 0),
+          createdAt: metadata?.created_at ?? item.created_at ?? null,
+          isReferenced: referencedPaths.has(item.path)
+        };
+      })
+    });
+  });
+
+  router.get('/payment-proofs/:id/preview', async (request, response) => {
+    if (!uuidPattern.test(request.params.id)) {
+      response.status(400).json({ error: 'ID bukti transfer tidak valid.' });
+      return;
+    }
+    const { data: proof, error } = await supabase.from('payment_proof_media')
+      .select('stored_name')
+      .eq('id', request.params.id)
+      .maybeSingle();
+    assertNoError(error);
+    if (!proof) {
+      response.status(404).json({ error: 'Bukti transfer tidak ditemukan.' });
+      return;
+    }
+    const { data, error: signedUrlError } = await supabase.storage
+      .from('payment-proofs')
+      .createSignedUrl(proof.stored_name, 300);
+    assertNoError(signedUrlError);
+    response.redirect(data.signedUrl);
+  });
+
+  router.delete('/payment-proofs/object', async (request, response) => {
+    const objectPath = typeof request.body?.path === 'string' ? request.body.path : '';
+    const [registrationId, fileName, ...extraSegments] = objectPath.split('/');
+    const proofFileMatch = /^([0-9a-f-]{36})\.(?:jpg|png|webp|pdf)$/i.exec(fileName ?? '');
+    if (extraSegments.length || !uuidPattern.test(registrationId ?? '') ||
+      !uuidPattern.test(proofFileMatch?.[1] ?? '')) {
+      response.status(400).json({ error: 'Jalur bukti transfer tidak valid.' });
+      return;
+    }
+    const [storageObjects, proofResult] = await Promise.all([
+      listStorageObjects(supabase.storage.from('payment-proofs')),
+      supabase.from('payment_proof_media')
+        .select('id,stored_name,original_name,mime_type,byte_size,uploaded_by_admin_id,created_at')
+        .eq('stored_name', objectPath)
+        .maybeSingle()
+    ]);
+    assertNoError(proofResult.error);
+    if (!storageObjects.some(item => item.path === objectPath)) {
+      response.status(404).json({ error: 'Bukti transfer tidak ditemukan di Storage.' });
+      return;
+    }
+    const { data: references, error: referenceError } = await supabase.from('registration_drafts')
+      .select('id')
+      .eq('proof_storage_path', objectPath)
+      .limit(1);
+    assertNoError(referenceError);
+    if (references?.length) {
+      response.status(409).json({ error: 'Bukti transfer masih terhubung ke data pendaftaran.' });
+      return;
+    }
+
+    const proof = proofResult.data;
+    if (proof) {
+      const { error: deleteError } = await supabase.from('payment_proof_media')
+        .delete()
+        .eq('id', proof.id);
+      if (deleteError?.code === '23503') {
+        response.status(409).json({ error: 'Bukti transfer baru saja terhubung ke pendaftaran dan tidak dapat dihapus.' });
+        return;
+      }
+      assertNoError(deleteError);
+    }
+
+    const { error: storageError } = await supabase.storage.from('payment-proofs').remove([objectPath]);
+    if (storageError) {
+      if (proof) {
+        const { error: restoreError } = await supabase.from('payment_proof_media').insert(proof);
+        if (restoreError) {
+          throw new AggregateError([storageError, restoreError], 'Gagal menghapus bukti transfer dan memulihkan indeks aset.');
+        }
+      }
+      throw storageError;
+    }
+    response.json({ message: 'Bukti transfer dihapus dari Storage.' });
+  });
+
   router.get('/registrations/export.csv', async (_request, response) => {
     const { data, error } = await supabase
       .from('registration_drafts')
-      .select('registration_code,registrant_name,phone,package_name,departure,travelers,unit_price_idr,submitted_amount_idr,payment_status,created_at,paid_at,proof_drive_url')
+      .select('registration_code,registrant_name,phone,package_name,departure,travelers,unit_price_idr,submitted_amount_idr,payment_status,created_at,paid_at')
       .eq('status', 'submitted')
       .order('created_at', { ascending: false });
     assertNoError(error);
     const headers = [
       'Kode pendaftaran', 'Nama', 'WhatsApp', 'Paket', 'Keberangkatan', 'Jumlah jamaah',
       'Harga per jamaah (IDR)', 'Total (IDR)', 'Status pembayaran', 'Tanggal daftar',
-      'Tanggal lunas', 'Bukti Drive'
+      'Tanggal lunas'
     ];
     const lines = (data ?? []).map(row => [
       row.registration_code, row.registrant_name, row.phone, row.package_name, row.departure,
       row.travelers, row.unit_price_idr, row.submitted_amount_idr, row.payment_status,
-      row.created_at, row.paid_at, row.proof_drive_url
+      row.created_at, row.paid_at
     ].map(csvCell).join(','));
     response.setHeader('Content-Type', 'text/csv; charset=utf-8');
     response.setHeader('Content-Disposition', 'attachment; filename="pendaftaran.csv"');
@@ -229,7 +493,7 @@ export function createAdminRouter({
     const page = Math.max(1, Math.min(100_000, Number.parseInt(request.query.page, 10) || 1));
     const pageSize = 25;
     let queryBuilder = supabase.from('registration_drafts')
-      .select('id,registration_code,registrant_name,phone,package_name,departure,travelers,submitted_amount_idr,payment_status,created_at,paid_at,proof_drive_url', { count: 'exact' })
+      .select('id,registration_code,registrant_name,phone,package_name,departure,travelers,submitted_amount_idr,payment_status,created_at,paid_at', { count: 'exact' })
       .eq('status', 'submitted')
       .order('created_at', { ascending: false });
 
@@ -254,7 +518,7 @@ export function createAdminRouter({
       return;
     }
     const { data, error } = await supabase.from('registration_drafts')
-      .select('id,registration_code,package_id,package_name,departure,duration,unit_price_idr,travelers,registrant_name,phone,note,submitted_amount_idr,payment_status,proof_drive_url,created_at,updated_at,paid_at')
+      .select('id,registration_code,package_id,package_name,departure,duration,unit_price_idr,travelers,travelers_data,registrant_name,phone,note,submitted_amount_idr,payment_status,proof_storage_path,created_at,updated_at,paid_at')
       .eq('id', request.params.id)
       .eq('status', 'submitted')
       .maybeSingle();
@@ -263,7 +527,38 @@ export function createAdminRouter({
       response.status(404).json({ error: 'Pendaftaran tidak ditemukan.' });
       return;
     }
-    response.json({ registration: data });
+    let proofMedia = null;
+    if (data.proof_storage_path) {
+      const { data: proof, error: proofError } = await supabase.from('payment_proof_media')
+        .select('id,original_name,mime_type,byte_size')
+        .eq('stored_name', data.proof_storage_path)
+        .maybeSingle();
+      assertNoError(proofError);
+      proofMedia = proof;
+    }
+    response.json({ registration: { ...data, proof_media: proofMedia } });
+  });
+
+  router.get('/registrations/:id/proof-preview', async (request, response) => {
+    if (!uuidPattern.test(request.params.id)) {
+      response.status(400).json({ error: 'ID pendaftaran tidak valid.' });
+      return;
+    }
+    const { data: registration, error } = await supabase.from('registration_drafts')
+      .select('proof_storage_path')
+      .eq('id', request.params.id)
+      .eq('status', 'submitted')
+      .maybeSingle();
+    assertNoError(error);
+    if (!registration?.proof_storage_path) {
+      response.status(404).json({ error: 'Bukti transfer tidak ditemukan.' });
+      return;
+    }
+    const { data, error: signedUrlError } = await supabase.storage
+      .from('payment-proofs')
+      .createSignedUrl(registration.proof_storage_path, 300);
+    assertNoError(signedUrlError);
+    response.redirect(data.signedUrl);
   });
 
   router.put('/registrations/:id', async (request, response) => {
@@ -339,17 +634,29 @@ export function createAdminRouter({
       return;
     }
     const status = request.body?.status;
-    const proofUrl = typeof request.body?.proofDriveUrl === 'string' ? request.body.proofDriveUrl.trim() : '';
+    const proofPath = typeof request.body?.proofStoragePath === 'string' ? request.body.proofStoragePath.trim() : '';
     if (!paymentStatuses.has(status)) {
       response.status(400).json({ error: 'Status pembayaran tidak valid.' });
       return;
     }
-    if (status === 'paid' && !isValidDriveFileUrl(proofUrl)) {
-      response.status(400).json({ error: 'Link bukti transfer Google Drive yang valid wajib diisi sebelum status menjadi Lunas.' });
-      return;
+    if (proofPath) {
+      const expectedPath = new RegExp(`^${request.params.id}/[0-9a-f-]{36}\\.(?:jpg|png|webp|pdf)$`, 'i');
+      if (!expectedPath.test(proofPath)) {
+        response.status(400).json({ error: 'File bukti transfer tidak valid untuk pendaftaran ini.' });
+        return;
+      }
+      const { data: proof, error: proofError } = await supabase.from('payment_proof_media')
+        .select('id')
+        .eq('stored_name', proofPath)
+        .maybeSingle();
+      assertNoError(proofError);
+      if (!proof) {
+        response.status(400).json({ error: 'File bukti transfer belum tersimpan di Pusat Aset.' });
+        return;
+      }
     }
-    if (proofUrl && !isValidDriveFileUrl(proofUrl)) {
-      response.status(400).json({ error: 'Link bukti harus berasal dari file Google Drive/Docs yang aman.' });
+    if (status === 'paid' && !proofPath) {
+      response.status(400).json({ error: 'Bukti transfer wajib diunggah sebelum status menjadi Lunas.' });
       return;
     }
 
@@ -357,7 +664,7 @@ export function createAdminRouter({
       p_registration_id: request.params.id,
       p_admin_user_id: request.admin.id,
       p_new_status: status,
-      p_proof_drive_url: proofUrl || null
+      p_proof_storage_path: proofPath || null
     });
     assertNoError(error);
     if (data === null) {
@@ -439,6 +746,9 @@ export function createAdminRouter({
       response.status(404).json({ error: 'Paket tidak ditemukan.' });
       return;
     }
+    if (request.body?.isActive === false) {
+      await clearWelcomePosterPackagePin(supabase, id, request.admin.id);
+    }
     response.json({
       package: {
         ...validation.value,
@@ -449,7 +759,50 @@ export function createAdminRouter({
     });
   });
 
-  router.delete('/packages/:id', async (request, response) => {
+  router.post('/packages/:id/welcome-pin', async (request, response) => {
+    const id = Number(request.params.id);
+    const pinned = request.body?.pinned;
+    if (!Number.isSafeInteger(id) || id < 1 || typeof pinned !== 'boolean') {
+      response.status(400).json({ error: 'ID paket atau status pin tidak valid.' });
+      return;
+    }
+
+    const content = await readSiteContent(supabase);
+    if (!pinned) {
+      const nextContent = Number(content.welcomePoster?.packageId) === id
+        ? withWelcomePosterPackage(content, null)
+        : content;
+      if (nextContent !== content) {
+        await writeSiteContent(supabase, nextContent, request.admin.id);
+      }
+      response.json({ content: nextContent });
+      return;
+    }
+
+    const { data, error } = await supabase.from('site_packages')
+      .select('id,content_json,is_active')
+      .eq('id', id)
+      .maybeSingle();
+    assertNoError(error);
+    if (!data) {
+      response.status(404).json({ error: 'Paket tidak ditemukan.' });
+      return;
+    }
+    if (!data.is_active) {
+      response.status(409).json({ error: 'Aktifkan paket sebelum menjadikannya poster sambutan.' });
+      return;
+    }
+    if (typeof data.content_json?.image !== 'string' || !data.content_json.image.trim()) {
+      response.status(400).json({ error: 'Pilih gambar paket sebelum menjadikannya poster sambutan.' });
+      return;
+    }
+
+    const nextContent = withWelcomePosterPackage(content, id);
+    await writeSiteContent(supabase, nextContent, request.admin.id);
+    response.json({ content: nextContent });
+  });
+
+  router.post('/packages/:id/deactivate', async (request, response) => {
     const id = Number(request.params.id);
     if (!Number.isSafeInteger(id) || id < 1) {
       response.status(400).json({ error: 'ID paket tidak valid.' });
@@ -465,6 +818,27 @@ export function createAdminRouter({
       response.status(404).json({ error: 'Paket tidak ditemukan.' });
       return;
     }
+    await clearWelcomePosterPackagePin(supabase, id, request.admin.id);
+    response.sendStatus(204);
+  });
+
+  router.delete('/packages/:id', async (request, response) => {
+    const id = Number(request.params.id);
+    if (!Number.isSafeInteger(id) || id < 1) {
+      response.status(400).json({ error: 'ID paket tidak valid.' });
+      return;
+    }
+    const { data, error } = await supabase.from('site_packages')
+      .delete()
+      .eq('id', id)
+      .select('id')
+      .maybeSingle();
+    assertNoError(error);
+    if (!data) {
+      response.status(404).json({ error: 'Paket tidak ditemukan.' });
+      return;
+    }
+    await clearWelcomePosterPackagePin(supabase, id, request.admin.id);
     response.sendStatus(204);
   });
 
@@ -679,6 +1053,97 @@ export function createAdminRouter({
     });
   });
 
+  router.post('/registrations/:id/proof-upload-url', async (request, response) => {
+    if (!uuidPattern.test(request.params.id)) {
+      response.status(400).json({ error: 'ID pendaftaran tidak valid.' });
+      return;
+    }
+    const { data: registration, error: registrationError } = await supabase.from('registration_drafts')
+      .select('id')
+      .eq('id', request.params.id)
+      .eq('status', 'submitted')
+      .maybeSingle();
+    assertNoError(registrationError);
+    if (!registration) {
+      response.status(404).json({ error: 'Pendaftaran tidak ditemukan.' });
+      return;
+    }
+
+    const mimeType = typeof request.body?.mimeType === 'string' ? request.body.mimeType.toLowerCase() : '';
+    const uploadType = paymentProofTypes.get(mimeType);
+    const byteSize = Number(request.body?.byteSize);
+    if (!uploadType || !Number.isSafeInteger(byteSize) || byteSize < 1 || byteSize > maximumPaymentProofBytes) {
+      response.status(400).json({ error: 'Format bukti transfer harus JPG, PNG, WebP, atau PDF maksimal 15 MB.' });
+      return;
+    }
+
+    const objectPath = `${registration.id}/${randomUUID()}.${uploadType.extension}`;
+    const { data, error } = await supabase.storage.from('payment-proofs').createSignedUploadUrl(objectPath);
+    assertNoError(error);
+    response.status(201).json({ path: objectPath, token: data.token, mimeType, byteSize });
+  });
+
+  router.post('/registrations/:id/proof-complete', async (request, response) => {
+    if (!uuidPattern.test(request.params.id)) {
+      response.status(400).json({ error: 'ID pendaftaran tidak valid.' });
+      return;
+    }
+    const { data: registration, error: registrationError } = await supabase.from('registration_drafts')
+      .select('id')
+      .eq('id', request.params.id)
+      .eq('status', 'submitted')
+      .maybeSingle();
+    assertNoError(registrationError);
+    if (!registration) {
+      response.status(404).json({ error: 'Pendaftaran tidak ditemukan.' });
+      return;
+    }
+
+    const objectPath = typeof request.body?.path === 'string' ? request.body.path : '';
+    const mimeType = typeof request.body?.mimeType === 'string' ? request.body.mimeType.toLowerCase() : '';
+    const uploadType = paymentProofTypes.get(mimeType);
+    const byteSize = Number(request.body?.byteSize);
+    const suppliedName = typeof request.body?.originalName === 'string' ? request.body.originalName : '';
+    const originalName = suppliedName.split(/[\\/]/).at(-1).replace(/[^\w .()-]/g, '_').slice(0, 255);
+    const expectedPath = new RegExp(`^${registration.id}/[0-9a-f-]{36}\\.${uploadType?.extension ?? 'invalid'}$`, 'i');
+    if (!uploadType || !expectedPath.test(objectPath) ||
+      !Number.isSafeInteger(byteSize) || byteSize < 1 || byteSize > maximumPaymentProofBytes || !originalName) {
+      response.status(400).json({ error: 'Metadata bukti transfer tidak valid.' });
+      return;
+    }
+
+    const { data: file, error: downloadError } = await supabase.storage.from('payment-proofs').download(objectPath);
+    assertNoError(downloadError);
+    const signature = Buffer.from(await file.arrayBuffer());
+    if (signature.length !== byteSize || !uploadType.signature(signature)) {
+      const { error: removeError } = await supabase.storage.from('payment-proofs').remove([objectPath]);
+      assertNoError(removeError);
+      response.status(400).json({ error: 'Isi file bukti transfer tidak sesuai dengan format atau ukuran yang dikirim.' });
+      return;
+    }
+
+    const mediaId = randomUUID();
+    const { error: insertError } = await supabase.from('payment_proof_media').insert({
+      id: mediaId,
+      stored_name: objectPath,
+      original_name: originalName,
+      mime_type: mimeType,
+      byte_size: byteSize,
+      uploaded_by_admin_id: request.admin.id
+    });
+    if (insertError) {
+      const { error: removeError } = await supabase.storage.from('payment-proofs').remove([objectPath]);
+      if (removeError) {
+        throw new AggregateError([insertError, removeError], 'Gagal menyimpan bukti transfer dan membersihkan file sementara.');
+      }
+      throw insertError;
+    }
+
+    response.status(201).json({
+      media: { id: mediaId, path: objectPath, originalName, mimeType, byteSize }
+    });
+  });
+
   return router;
 }
 
@@ -693,10 +1158,15 @@ export async function readPublicSiteData(supabase) {
   ]);
   assertNoError(contentResult.error);
   assertNoError(packagesResult.error);
+  const packageRows = packagesResult.data ?? [];
+  const content = normalizeSiteContent(contentResult.data?.content_json ?? defaultSiteContent);
+  const hasPinnedActivePackage = packageRows.some(
+    row => Number(row.id) === Number(content.welcomePoster?.packageId)
+  );
   return {
-    content: contentResult.data?.content_json ?? defaultSiteContent,
-    packages: packagesResult.data?.length
-      ? packagesResult.data.map(row => ({
+    content: hasPinnedActivePackage ? content : withWelcomePosterPackage(content, null),
+    packages: packageRows.length
+      ? packageRows.map(row => ({
         ...row.content_json,
         id: Number(row.id),
         isActive: true,

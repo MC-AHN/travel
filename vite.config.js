@@ -11,7 +11,18 @@ export default defineConfig(({ mode }) => {
 
   return {
     base: '/',
-    plugins: [react()],
+    plugins: [
+      react(),
+      {
+        name: 'supabase-storage-favicon',
+        transformIndexHtml: {
+          order: 'pre',
+          handler(html) {
+            return html.replaceAll('%SUPABASE_URL%', supabaseUrl.replace(/\/+$/, ''));
+          }
+        }
+      }
+    ],
     define: {
       'import.meta.env.VITE_SUPABASE_URL': JSON.stringify(supabaseUrl),
       'import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY': JSON.stringify(publishableKey)

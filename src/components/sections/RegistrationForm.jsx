@@ -1,14 +1,23 @@
 import React, { useState } from 'react';
 import { ArrowLeft, ArrowRight, Check, CheckCircle2 } from 'lucide-react';
-import { createWhatsAppHref, getRegistrationLookupUrl, SectionHeading } from '../ui/common.jsx';
+import { createWhatsAppHref, getRegistrationLookupHref, getRegistrationLookupUrl, SectionHeading } from '../ui/common.jsx';
 import PhoneNumberField from '../ui/PhoneNumberField.jsx';
 import { useSiteContent } from '../../cms/SiteContentContext.jsx';
 import { defaultPhoneCountry, formatPhoneNumber } from '../../utils/phone-numbers.js';
 
-const steps = ['Paket', 'Data pendaftar', 'Tinjau'];
+const steps = ['Paket', 'Data jamaah', 'Kontak utama', 'Tinjau'];
+const createInitialTraveler = () => ({
+  name: '',
+  gender: '',
+  birthDate: '',
+  passportNumber: '',
+  passportExpiry: '',
+  healthNotes: ''
+});
 const initialForm = {
   packageId: '',
   travelers: '1',
+  travelersData: [createInitialTraveler()],
   name: '',
   phoneCountry: defaultPhoneCountry,
   phone: '',
@@ -54,7 +63,24 @@ export default function RegistrationForm() {
 
   const updateField = (event) => {
     const { name, value } = event.target;
-    setForm(current => ({ ...current, [name]: value }));
+    setForm(current => {
+      if (name !== 'travelers') return { ...current, [name]: value };
+      const count = Number(value);
+      const travelersData = Number.isSafeInteger(count) && count > 0 && count <= 100
+        ? Array.from({ length: count }, (_, index) => current.travelersData[index] ?? createInitialTraveler())
+        : current.travelersData;
+      return { ...current, travelers: value, travelersData };
+    });
+  };
+
+  const updateTraveler = (index, event) => {
+    const { name, value } = event.target;
+    setForm(current => ({
+      ...current,
+      travelersData: current.travelersData.map((traveler, travelerIndex) =>
+        travelerIndex === index ? { ...traveler, [name]: value } : traveler
+      )
+    }));
   };
 
   const handleSubmit = async (event) => {
@@ -127,6 +153,9 @@ export default function RegistrationForm() {
           <span>FORM PENDAFTARAN</span>
           <strong>Informasi calon jamaah</strong>
         </div>
+        {!previewComplete && <p className="registration-lookup-prompt">
+          Sudah mendaftar? <a href={getRegistrationLookupHref()}>Cek status pendaftaran</a>
+        </p>}
 
         <ol className="registration-stepper" aria-label="Langkah pendaftaran">
           {steps.map((label, index) => {
@@ -200,6 +229,7 @@ export default function RegistrationForm() {
                 name="travelers"
                 type="number"
                 min="1"
+                max="100"
                 step="1"
                 value={form.travelers}
                 onChange={updateField}
@@ -209,9 +239,82 @@ export default function RegistrationForm() {
           </>}
 
           {step === 1 && <>
+            <p className="registration-step-description">Isi identitas ringkas setiap jamaah. Data paspor bisa dilengkapi jika belum tersedia.</p>
+            {form.travelersData.map((traveler, index) => <fieldset className="registration-traveler" key={index}>
+              <legend>Jamaah {index + 1}</legend>
+              <label className="registration-field">
+                <span>Nama lengkap sesuai paspor</span>
+                <input
+                  name="name"
+                  type="text"
+                  autoComplete="name"
+                  placeholder="Nama lengkap"
+                  value={traveler.name}
+                  onChange={event => updateTraveler(index, event)}
+                  maxLength={150}
+                  required
+                />
+              </label>
+              <div className="registration-traveler-fields">
+                <label className="registration-field">
+                  <span>Jenis kelamin</span>
+                  <select name="gender" value={traveler.gender} onChange={event => updateTraveler(index, event)} required>
+                    <option value="" disabled>Pilih</option>
+                    <option value="male">Laki-laki</option>
+                    <option value="female">Perempuan</option>
+                  </select>
+                </label>
+                <label className="registration-field">
+                  <span>Tanggal lahir</span>
+                  <input
+                    name="birthDate"
+                    type="date"
+                    value={traveler.birthDate}
+                    onChange={event => updateTraveler(index, event)}
+                    required
+                  />
+                </label>
+              </div>
+              <div className="registration-traveler-fields">
+                <label className="registration-field">
+                  <span>Nomor paspor <small>(opsional)</small></span>
+                  <input
+                    name="passportNumber"
+                    type="text"
+                    autoComplete="off"
+                    value={traveler.passportNumber}
+                    onChange={event => updateTraveler(index, event)}
+                    maxLength={20}
+                  />
+                </label>
+                <label className="registration-field">
+                  <span>Masa berlaku paspor <small>(opsional)</small></span>
+                  <input
+                    name="passportExpiry"
+                    type="date"
+                    value={traveler.passportExpiry}
+                    onChange={event => updateTraveler(index, event)}
+                  />
+                </label>
+              </div>
+              <label className="registration-field">
+                <span>Catatan kesehatan / bantuan khusus <small>(opsional)</small></span>
+                <textarea
+                  name="healthNotes"
+                  rows="2"
+                  placeholder="Contoh: alergi obat, obat rutin, perlu kursi roda"
+                  value={traveler.healthNotes}
+                  onChange={event => updateTraveler(index, event)}
+                  maxLength={500}
+                />
+              </label>
+            </fieldset>)}
+          </>}
+
+          {step === 2 && <>
             <p className="registration-step-description">Masukkan kontak utama yang dapat dihubungi untuk pendaftaran ini.</p>
             <label className="registration-field">
-              <span>Nama pendaftar</span>
+              <span>Nama pendaftar / kontak utama</span>
               <input
                 name="name"
                 type="text"
@@ -247,18 +350,20 @@ export default function RegistrationForm() {
             </label>
           </>}
 
-          {step === 2 && <div className="registration-review">
+          {step === 3 && <div className="registration-review">
             <p className="registration-step-description">Periksa kembali informasi sebelum melanjutkan.</p>
             <dl>
               <div><dt>Paket</dt><dd>{selectedPackage ? formatPackageName(selectedPackage) : 'Belum dipilih'}</dd></div>
               <div><dt>Keberangkatan</dt><dd>{selectedPackage?.date ?? '—'}</dd></div>
               <div><dt>Jumlah jamaah</dt><dd>{form.travelers}</dd></div>
+              <div><dt>Nama jamaah</dt><dd>{form.travelersData.map((traveler, index) => `${index + 1}. ${traveler.name}`).join('; ')}</dd></div>
               <div><dt>Nama pendaftar</dt><dd>{form.name}</dd></div>
               <div><dt>Nomor WhatsApp</dt><dd>{formatPhoneNumber(form.phone, form.phoneCountry)}</dd></div>
               {form.note && <div><dt>Catatan</dt><dd>{form.note}</dd></div>}
             </dl>
             <button className="registration-edit-link" type="button" onClick={() => setStep(0)}>Ubah pilihan paket</button>
-            <button className="registration-edit-link" type="button" onClick={() => setStep(1)}>Ubah data pendaftar</button>
+            <button className="registration-edit-link" type="button" onClick={() => setStep(1)}>Ubah data jamaah</button>
+            <button className="registration-edit-link" type="button" onClick={() => setStep(2)}>Ubah kontak utama</button>
           </div>}
 
           <div className="registration-form-actions">

@@ -1,5 +1,7 @@
-// Package and hotel information transcribed from the promotional artwork in public/assets/packages.
-export const packages = [
+import { rewriteBundledAssetUrls } from './cms/media.js';
+
+// Package and hotel information transcribed from the promotional artwork.
+const packageData = [
   {
     id: 5,
     category: 'Umrah',
@@ -132,6 +134,8 @@ export const packages = [
     note: 'Poster menyebut harga setelah naik 30%. Mata uang dan satuan harga tidak tercantum. Poster juga menyebut 20 hotel, sementara daftar rinci berisi 13 hotel Makkah dan 8 hotel Madinah. Konfirmasikan harga serta ketersediaan terbaru sebelum booking.'
   }
 ];
+
+export const packages = rewriteBundledAssetUrls(packageData);
 
 export const testimonials = [
   { quote: 'Dari proses pendaftaran sampai keberangkatan sangat dimudahkan. Tour leader dan muthawif membantu perjalanan terasa nyaman.', name: 'Betty A.', meta: 'Jamaah umrah' },

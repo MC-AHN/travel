@@ -34,14 +34,25 @@ async function withApiServer(callback, supabase = createTestSupabase()) {
 }
 
 function registrationBody(overrides = {}) {
+  const travelers = overrides.travelers ?? '2';
+  const travelersData = Array.from({ length: Number(travelers) }, (_, index) => ({
+    name: `Jamaah Contoh ${index + 1}`,
+    gender: index === 0 ? 'male' : 'female',
+    birthDate: '1990-01-15',
+    passportNumber: '',
+    passportExpiry: '',
+    healthNotes: ''
+  }));
   return {
     packageId: '1',
-    travelers: '2',
+    travelers,
+    travelersData,
     name: 'Jamaah Contoh',
     phoneCountry: 'ID',
     phone: '0812 3456 7890',
     note: 'Catatan',
-    ...overrides
+    ...overrides,
+    travelersData: overrides.travelersData ?? travelersData
   };
 }
 
@@ -83,9 +94,30 @@ test('submits a separate registration with a short code and no cookie', async ()
     assert.equal(result.registration.paymentStatus, 'unpaid');
     assert.equal(result.registration.packageName, defaultPackages.find(item => item.id === 1).title);
     assert.equal(result.registration.phone, '+628••••7890');
+    assert.equal(result.registration.travelers, 2);
+    assert.equal(Object.hasOwn(result.registration, 'travelersData'), false);
     assert.equal(supabase.tables.get('registration_drafts').length, 1);
     assert.equal(supabase.tables.get('registration_drafts')[0].status, 'submitted');
     assert.equal(supabase.tables.get('registration_drafts')[0].phone, '+6281234567890');
+    assert.equal(supabase.tables.get('registration_drafts')[0].travelers_data.length, 2);
+    assert.equal(supabase.tables.get('registration_drafts')[0].travelers_data[1].name, 'Jamaah Contoh 2');
+  });
+});
+
+test('requires a separate valid identity for every traveler', async () => {
+  await withApiServer(async (baseUrl, supabase) => {
+    const incompleteGroup = await submitRegistration(baseUrl, registrationBody({
+      travelers: '2',
+      travelersData: [registrationBody().travelersData[0]]
+    }));
+    assert.equal(incompleteGroup.status, 400);
+
+    const invalidIdentity = await submitRegistration(baseUrl, registrationBody({
+      travelers: '1',
+      travelersData: [{ ...registrationBody({ travelers: '1' }).travelersData[0], birthDate: '2035-02-31' }]
+    }));
+    assert.equal(invalidIdentity.status, 400);
+    assert.equal(supabase.tables.get('registration_drafts')?.length ?? 0, 0);
   });
 });
 

@@ -11,7 +11,7 @@ const paymentStatusLabels = {
   paid: 'Lunas',
   cancelled: 'Dibatalkan'
 };
-const mediaKeys = new Set(['image', 'src', 'poster', 'video', 'logo', 'symbol']);
+const mediaKeys = new Set(['image', 'src', 'poster', 'video', 'logo', 'symbol', 'backgroundmusic']);
 const categories = ['Umrah', 'Hotel', 'Haji', 'Wisata'];
 
 async function apiRequest(path, options = {}) {
@@ -61,18 +61,34 @@ function updateAtPath(value, path, nextValue) {
   return clone;
 }
 
-function getMediaSlots(value, path = []) {
-  if (path[0] === 'articles' || path[0] === 'gallery') return [];
-  if (Array.isArray(value)) {
-    return value.flatMap((item, index) => getMediaSlots(item, [...path, index]));
-  }
-  if (value && typeof value === 'object') {
-    return Object.entries(value).flatMap(([key, child]) => getMediaSlots(child, [...path, key]));
-  }
-  const field = String(path.at(-1) ?? '').toLowerCase();
-  return mediaKeys.has(field) && typeof value === 'string'
-    ? [{ path, value, label: path.map(part => typeof part === 'number' ? `Item ${part + 1}` : humanize(part)).join(' / ') }]
-    : [];
+function getAssetMimeType(asset) {
+  if (asset.mimeType) return asset.mimeType;
+  const extension = asset.originalName.split('.').at(-1)?.toLowerCase();
+  return ({
+    jpg: 'image/jpeg',
+    jpeg: 'image/jpeg',
+    png: 'image/png',
+    webp: 'image/webp',
+    mp4: 'video/mp4',
+    mp3: 'audio/mpeg'
+  })[extension] ?? '';
+}
+
+function getAssetTypeLabel(mimeType) {
+  return ({
+    'image/jpeg': 'Foto JPEG',
+    'image/png': 'Foto PNG',
+    'image/webp': 'Foto WebP',
+    'video/mp4': 'Video MP4',
+    'audio/mpeg': 'Audio MP3'
+  })[mimeType] ?? mimeType ?? 'Jenis tidak diketahui';
+}
+
+function containsString(value, target) {
+  if (value === target) return true;
+  if (Array.isArray(value)) return value.some(item => containsString(item, target));
+  if (value && typeof value === 'object') return Object.values(value).some(item => containsString(item, target));
+  return false;
 }
 
 function blankArticle() {
@@ -87,25 +103,19 @@ function blankArticle() {
   };
 }
 
-function drivePreviewUrl(value) {
-  try {
-    const url = new URL(value);
-    if (url.hostname === 'drive.google.com') {
-      const fileId = url.pathname.match(/^\/file\/d\/([A-Za-z0-9_-]+)/)?.[1]
-        ?? url.searchParams.get('id');
-      return fileId ? `https://drive.google.com/file/d/${fileId}/preview` : '';
-    }
-    if (url.hostname === 'docs.google.com') {
-      const match = url.pathname.match(/^\/(document|spreadsheets|presentation|drawings)\/d\/([A-Za-z0-9_-]+)/);
-      return match ? `https://docs.google.com/${match[1]}/d/${match[2]}/preview` : '';
-    }
-  } catch {
-    return '';
-  }
-  return '';
+function AssetReferenceSelect({ value, onChange, mediaAssets, acceptType = 'image', required = false }) {
+  const availableAssets = mediaAssets.filter(asset => getAssetMimeType(asset).startsWith(`${acceptType}/`));
+  const hasCurrentAsset = availableAssets.some(asset => asset.url === value);
+  return <select required={required} value={value ?? ''} onChange={event => onChange(event.target.value)}>
+    <option value="">Pilih aset dari Pusat Aset</option>
+    {value && !hasCurrentAsset && <option value={value}>Aset saat ini (tidak ditemukan di Pusat Aset)</option>}
+    {availableAssets.map(asset => <option value={asset.url} key={asset.path}>
+      {asset.originalName} · {getAssetTypeLabel(getAssetMimeType(asset))} · {asset.path}
+    </option>)}
+  </select>;
 }
 
-function ContentNode({ name, value, path, onChange, onUpload }) {
+function ContentNode({ name, value, path, onChange, mediaAssets }) {
   const arrayTemplate = React.useRef(Array.isArray(value) ? value[0] : undefined);
   if (Array.isArray(value)) {
     return <fieldset className="admin-content-group">
@@ -148,7 +158,7 @@ function ContentNode({ name, value, path, onChange, onUpload }) {
             value={item}
             path={[...path, index]}
             onChange={onChange}
-            onUpload={onUpload}
+            mediaAssets={mediaAssets}
           />
         </div>)}
       </div>
@@ -170,7 +180,7 @@ function ContentNode({ name, value, path, onChange, onUpload }) {
           value={child}
           path={[...path, key]}
           onChange={onChange}
-          onUpload={onUpload}
+          mediaAssets={mediaAssets}
         />)}
       </div>
     </fieldset>;
@@ -194,26 +204,19 @@ function ContentNode({ name, value, path, onChange, onUpload }) {
   }
 
   if (mediaKeys.has(name.toLowerCase())) {
+    const assetType = name.toLowerCase() === 'video'
+      ? 'video'
+      : name.toLowerCase() === 'backgroundmusic' ? 'audio' : 'image';
     return <label className="admin-field">
       <span>{label}</span>
-      <div className="admin-media-field">
-        <input value={value ?? ''} onChange={event => onChange(path, event.target.value)} />
-        <label className="admin-upload-button">
-          <Upload size={15} /> Unggah
-          <input
-            type="file"
-            accept={name.toLowerCase() === 'video' || name.toLowerCase() === 'backgroundmusic'
-              ? 'video/mp4,audio/mpeg'
-              : 'image/jpeg,image/png,image/webp'}
-            onChange={event => {
-              const file = event.target.files?.[0];
-              if (file) void onUpload(file, path);
-              event.target.value = '';
-            }}
-          />
-        </label>
-      </div>
-      <small>Gunakan file unggahan atau tautan HTTPS.</small>
+      <AssetReferenceSelect
+        value={value ?? ''}
+        mediaAssets={mediaAssets}
+        acceptType={assetType}
+        required={name.toLowerCase() === 'image'}
+        onChange={nextValue => onChange(path, nextValue)}
+      />
+      <small>Pilih file yang sudah diunggah ke Pusat Aset.</small>
     </label>;
   }
 
@@ -231,11 +234,13 @@ function ContentNode({ name, value, path, onChange, onUpload }) {
   </label>;
 }
 
-function RegistrationDetail({ registrationId, packages, onClose, onSaved }) {
+function RegistrationDetail({ registrationId, packages, onClose, onSaved, onProofAssetChanged }) {
   const [registration, setRegistration] = useState(null);
   const [form, setForm] = useState(null);
   const [paymentStatus, setPaymentStatus] = useState('unpaid');
-  const [proofDriveUrl, setProofDriveUrl] = useState('');
+  const [proofStoragePath, setProofStoragePath] = useState('');
+  const [proofFile, setProofFile] = useState(null);
+  const [proofUploading, setProofUploading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -255,7 +260,8 @@ function RegistrationDetail({ registrationId, packages, onClose, onSaved }) {
         note: item.note ?? ''
       });
       setPaymentStatus(item.payment_status);
-      setProofDriveUrl(item.proof_drive_url ?? '');
+      setProofStoragePath(item.proof_storage_path ?? '');
+      setProofFile(item.proof_media ?? null);
     }).catch(loadError => {
       if (active) setError(loadError.message);
     });
@@ -288,11 +294,17 @@ function RegistrationDetail({ registrationId, packages, onClose, onSaved }) {
     try {
       await apiRequest(`registrations/${registrationId}/payment-status`, {
         method: 'PATCH',
-        body: JSON.stringify({ status: paymentStatus, proofDriveUrl })
+        body: JSON.stringify({
+          status: paymentStatus,
+          proofStoragePath
+        })
       });
       const detail = await apiRequest(`registrations/${registrationId}`);
       setRegistration(detail.registration);
+      setProofStoragePath(detail.registration.proof_storage_path ?? '');
+      setProofFile(detail.registration.proof_media ?? null);
       await onSaved();
+      await onProofAssetChanged();
     } catch (saveError) {
       setError(saveError.message);
     } finally {
@@ -300,8 +312,59 @@ function RegistrationDetail({ registrationId, packages, onClose, onSaved }) {
     }
   };
 
+  const uploadPaymentProof = async file => {
+    setProofUploading(true);
+    setError('');
+    try {
+      if (!supabaseBrowserClient) {
+        throw new Error('Unggahan Supabase belum dikonfigurasi untuk website.');
+      }
+      const uploadUrlResponse = await fetch(`/api/admin/registrations/${registrationId}/proof-upload-url`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mimeType: file.type, byteSize: file.size })
+      });
+      const signedUpload = await uploadUrlResponse.json();
+      if (!uploadUrlResponse.ok) {
+        throw new Error(signedUpload.error || `Gagal menyiapkan unggahan bukti (HTTP ${uploadUrlResponse.status}).`);
+      }
+
+      const { error: storageError } = await supabaseBrowserClient.storage
+        .from('payment-proofs')
+        .uploadToSignedUrl(signedUpload.path, signedUpload.token, file, {
+          contentType: file.type,
+          upsert: false
+        });
+      if (storageError) throw storageError;
+
+      const completeResponse = await fetch(`/api/admin/registrations/${registrationId}/proof-complete`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          path: signedUpload.path,
+          mimeType: file.type,
+          byteSize: file.size,
+          originalName: file.name
+        })
+      });
+      const result = await completeResponse.json();
+      if (!completeResponse.ok) {
+        throw new Error(result.error || `Gagal menyimpan bukti transfer (HTTP ${completeResponse.status}).`);
+      }
+      setProofStoragePath(result.media.path);
+      setProofFile(result.media);
+      await onProofAssetChanged();
+    } catch (uploadError) {
+      setError(uploadError.message);
+    } finally {
+      setProofUploading(false);
+    }
+  };
+
   const updateForm = event => setForm(current => ({ ...current, [event.target.name]: event.target.value }));
-  const previewUrl = drivePreviewUrl(proofDriveUrl);
+  const previewUrl = proofFile ? `/api/admin/payment-proofs/${proofFile.id}/preview` : '';
   const whatsapp = registration?.phone?.replace(/\D/g, '').replace(/^0/, '62');
   const totalAmount = Number(registration?.submitted_amount_idr);
 
@@ -331,6 +394,19 @@ function RegistrationDetail({ registrationId, packages, onClose, onSaved }) {
           >Hubungi jamaah via WhatsApp</a>}
         </div>
 
+        <section className="admin-traveler-details">
+          <h3>Identitas tiap jamaah</h3>
+          {(registration.travelers_data ?? []).length > 0
+            ? <ol>{registration.travelers_data.map((traveler, index) => <li key={`${traveler.name}-${index}`}>
+              <strong>{traveler.name}</strong>
+              <span>{traveler.gender === 'female' ? 'Perempuan' : 'Laki-laki'} · Lahir {traveler.birthDate}</span>
+              {traveler.passportNumber && <span>Paspor: {traveler.passportNumber}</span>}
+              {traveler.passportExpiry && <span>Berlaku sampai: {traveler.passportExpiry}</span>}
+              {traveler.healthNotes && <span>Catatan kesehatan: {traveler.healthNotes}</span>}
+            </li>)}</ol>
+            : <p>Data identitas per jamaah belum tersedia pada pendaftaran lama.</p>}
+        </section>
+
         <form className="admin-form" onSubmit={saveRegistration}>
           <h3>Data pendaftar</h3>
           <div className="admin-form-grid">
@@ -348,6 +424,8 @@ function RegistrationDetail({ registrationId, packages, onClose, onSaved }) {
             <div className="admin-package-traveler-row">
               <label className="admin-field"><span>Paket</span>
                 <select name="packageId" value={form.packageId} onChange={updateForm}>
+                  {!packages.some(item => item.isActive && item.category === 'Umrah' && String(item.id) === form.packageId) &&
+                    <option value={form.packageId}>{registration.package_name} — paket tidak aktif atau sudah dihapus</option>}
                   {packages.filter(item => item.isActive && item.category === 'Umrah').map(item =>
                     <option value={item.id} key={item.id}>{item.title} — {item.departure}</option>
                   )}
@@ -367,15 +445,32 @@ function RegistrationDetail({ registrationId, packages, onClose, onSaved }) {
               {Object.entries(paymentStatusLabels).map(([value, label]) => <option value={value} key={value}>{label}</option>)}
             </select>
           </label>
-          <label className="admin-field"><span>Link bukti transfer Google Drive</span>
-            <input type="url" placeholder="https://drive.google.com/file/d/..." value={proofDriveUrl} onChange={event => setProofDriveUrl(event.target.value)} />
-            <small>Wajib diisi sebelum memilih status Lunas. Atur akses Drive hanya untuk akun admin.</small>
+          <label className="admin-field"><span>Unggah bukti transfer (JPG, PNG, WebP, atau PDF)</span>
+            <input
+              type="file"
+              accept="image/jpeg,image/png,image/webp,application/pdf"
+              disabled={proofUploading || busy}
+              onChange={event => {
+                const file = event.target.files?.[0];
+                if (file) void uploadPaymentProof(file);
+                event.target.value = '';
+              }}
+            />
+            <small>
+              File baru disimpan privat dan hanya dapat dibuka admin. Maksimal 15 MB.
+              {proofFile && ` Bukti terpilih: ${proofFile.originalName} (${getAssetTypeLabel(proofFile.mime_type ?? proofFile.mimeType)}).`}
+              {proofUploading && ' Sedang mengunggah…'}
+            </small>
           </label>
-          {previewUrl && <div className="admin-drive-preview">
-            <iframe src={previewUrl} title="Pratinjau bukti transfer Google Drive" referrerPolicy="no-referrer" />
-            <a href={proofDriveUrl} target="_blank" rel="noreferrer">Buka bukti di Google Drive</a>
+          {previewUrl && <div className="admin-proof-preview">
+            <iframe src={previewUrl} title="Pratinjau bukti transfer" referrerPolicy="no-referrer" />
+            <a
+              href={previewUrl}
+              target="_blank"
+              rel="noreferrer"
+            >Buka bukti transfer</a>
           </div>}
-          <button className="admin-button admin-button-primary" type="submit" disabled={busy}><Check size={16} /> Simpan status pembayaran</button>
+          <button className="admin-button admin-button-primary" type="submit" disabled={busy || proofUploading}><Check size={16} /> Simpan status pembayaran</button>
         </form>
       </>}
     </section>
@@ -401,6 +496,13 @@ export default function AdminPage() {
   const [articleIndex, setArticleIndex] = useState(-1);
   const [galleryDraft, setGalleryDraft] = useState(null);
   const [content, setContent] = useState(null);
+  const [mediaAssets, setMediaAssets] = useState([]);
+  const [proofAssets, setProofAssets] = useState([]);
+  const [mediaLoading, setMediaLoading] = useState(false);
+  const [proofLoading, setProofLoading] = useState(false);
+  const [mediaRefresh, setMediaRefresh] = useState(0);
+  const [deletingMediaPath, setDeletingMediaPath] = useState('');
+  const [deletingProofId, setDeletingProofId] = useState('');
   const [saving, setSaving] = useState(false);
   const [workingMessage, setWorkingMessage] = useState('');
   const [pageError, setPageError] = useState('');
@@ -451,7 +553,29 @@ export default function AdminPage() {
     };
   }, [admin, tab, page, search, statusFilter, registrationRefresh]);
 
-  const uploadMedia = async (file, onComplete) => {
+  useEffect(() => {
+    if (!admin) return undefined;
+    let active = true;
+    setMediaLoading(true);
+    setProofLoading(true);
+    apiRequest('media').then(result => {
+      if (active) setMediaAssets(result.assets);
+    }).catch(error => {
+      if (active) setPageError(error.message);
+    }).finally(() => {
+      if (active) setMediaLoading(false);
+    });
+    apiRequest('payment-proofs').then(result => {
+      if (active) setProofAssets(result.assets);
+    }).catch(error => {
+      if (active) setPageError(error.message);
+    }).finally(() => {
+      if (active) setProofLoading(false);
+    });
+    return () => { active = false; };
+  }, [admin, mediaRefresh]);
+
+  const uploadMedia = async file => {
     setPageError('');
     setWorkingMessage(`Mengunggah ${file.name}…`);
     try {
@@ -488,7 +612,7 @@ export default function AdminPage() {
       });
       const result = await completeResponse.json();
       if (!completeResponse.ok) throw new Error(result.error || `Gagal menyimpan media (HTTP ${completeResponse.status}).`);
-      onComplete(result.media.url);
+      setMediaRefresh(current => current + 1);
       setWorkingMessage('Media berhasil diunggah.');
     } catch (error) {
       setPageError(error.message);
@@ -523,22 +647,11 @@ export default function AdminPage() {
       setAdmin(null);
       setPackages([]);
       setContent(null);
+      setMediaAssets([]);
+      setProofAssets([]);
       setRegistrations([]);
     } catch (error) {
       setPageError(error.message);
-    }
-  };
-
-  const saveContent = async () => {
-    setSaving(true);
-    setPageError('');
-    try {
-      await apiRequest('content', { method: 'PUT', body: JSON.stringify({ content }) });
-      setWorkingMessage('Perubahan konten website berhasil disimpan.');
-    } catch (error) {
-      setPageError(error.message);
-    } finally {
-      setSaving(false);
     }
   };
 
@@ -555,11 +668,40 @@ export default function AdminPage() {
         body: JSON.stringify({ package: packageContent, isActive, sortOrder })
       });
       setPackageDraft(null);
+      setMediaRefresh(current => current + 1);
       setWorkingMessage('Paket berhasil disimpan.');
       setPackages(current => {
         const next = current.filter(item => item.id !== result.package.id);
         return [...next, result.package].sort((a, b) => a.sortOrder - b.sortOrder);
       });
+      if (isActive === false && Number(content?.welcomePoster?.packageId) === id) {
+        setContent(current => {
+          if (!current) return current;
+          const welcomePoster = { ...current.welcomePoster };
+          delete welcomePoster.packageId;
+          return { ...current, welcomePoster };
+        });
+      }
+    } catch (error) {
+      setPageError(error.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const toggleWelcomePosterPin = async item => {
+    const isPinned = Number(content?.welcomePoster?.packageId) === item.id;
+    setSaving(true);
+    setPageError('');
+    try {
+      const result = await apiRequest(`packages/${item.id}/welcome-pin`, {
+        method: 'POST',
+        body: JSON.stringify({ pinned: !isPinned })
+      });
+      setContent(result.content);
+      setWorkingMessage(isPinned
+        ? 'Pin poster sambutan dilepas.'
+        : `Paket "${item.title}" dipin sebagai poster sambutan.`);
     } catch (error) {
       setPageError(error.message);
     } finally {
@@ -582,6 +724,7 @@ export default function AdminPage() {
         ...current,
         gallery: { ...current.gallery, items: result.items }
       }));
+      setMediaRefresh(current => current + 1);
       setGalleryDraft(null);
       setWorkingMessage(isNew ? 'Media berhasil ditambahkan ke galeri.' : 'Media galeri berhasil diperbarui.');
     } catch (error) {
@@ -600,9 +743,50 @@ export default function AdminPage() {
         ...current,
         gallery: { ...current.gallery, items: result.items }
       }));
+      setMediaRefresh(current => current + 1);
       setWorkingMessage('Item dihapus dari galeri.');
     } catch (error) {
       setPageError(error.message);
+    }
+  };
+
+  const deleteMediaAsset = async asset => {
+    const isUsedInDraft = [content, packageDraft, articleDraft, galleryDraft]
+      .some(draft => containsString(draft, asset.url));
+    if (asset.isReferenced || isUsedInDraft ||
+      !window.confirm(`Hapus file "${asset.originalName}" secara permanen dari Supabase Storage?`)) return;
+    setDeletingMediaPath(asset.path);
+    setPageError('');
+    try {
+      await apiRequest('media/object', {
+        method: 'DELETE',
+        body: JSON.stringify({ path: asset.path })
+      });
+      setMediaAssets(current => current.filter(item => item.path !== asset.path));
+      setWorkingMessage('File aset berhasil dihapus dari Storage.');
+    } catch (error) {
+      setPageError(error.message);
+    } finally {
+      setDeletingMediaPath('');
+    }
+  };
+
+  const deleteProofAsset = async asset => {
+    if (asset.isReferenced ||
+      !window.confirm(`Hapus permanen bukti transfer "${asset.originalName}" dari penyimpanan privat?`)) return;
+    setDeletingProofId(asset.path);
+    setPageError('');
+    try {
+      await apiRequest('payment-proofs/object', {
+        method: 'DELETE',
+        body: { path: asset.path }
+      });
+      setProofAssets(current => current.filter(item => item.path !== asset.path));
+      setWorkingMessage('Bukti transfer dihapus dari penyimpanan privat.');
+    } catch (error) {
+      setPageError(error.message);
+    } finally {
+      setDeletingProofId('');
     }
   };
 
@@ -623,7 +807,6 @@ export default function AdminPage() {
   </main>;
 
   const totalPages = Math.max(1, Math.ceil(registrationCount / 25));
-  const updateContent = (path, nextValue) => setContent(current => updateAtPath(current, path, nextValue));
   const packageContent = packageDraft && Object.fromEntries(
     Object.entries(packageDraft).filter(([key]) => !['id', 'packageKey', 'isActive', 'sortOrder'].includes(key))
   );
@@ -651,7 +834,7 @@ export default function AdminPage() {
         {[
           ['registrations', 'Pendaftaran'],
           ['packages', 'Paket'],
-          ['media', 'Foto & video'],
+          ['media', 'Pusat Aset'],
           ['gallery', 'Galeri'],
           ['articles', 'Artikel']
         ].map(([value, label]) => <button
@@ -704,7 +887,7 @@ export default function AdminPage() {
 
       {tab === 'packages' && <section className="admin-panel">
         <div className="admin-panel-heading">
-          <div><h2>Kelola paket</h2><p>Tambah, ubah, urutkan, atau nonaktifkan paket yang tampil di website.</p></div>
+          <div><h2>Kelola paket</h2><p>Tambah, ubah, urutkan, nonaktifkan, atau hapus paket.</p></div>
           <button className="admin-button admin-button-primary" type="button" onClick={() => setPackageDraft({
             category: 'Umrah', title: '', departure: '', duration: '', date: '', price: '', image: '',
             isActive: true, sortOrder: packages.length
@@ -720,7 +903,7 @@ export default function AdminPage() {
             value={packageContent}
             path={[]}
             onChange={updatePackage}
-            onUpload={(file, fieldPath) => uploadMedia(file, url => updatePackage(fieldPath, url))}
+            mediaAssets={mediaAssets}
           />
           <label className="admin-field"><span>Urutan tampil</span><input type="number" value={packageDraft.sortOrder ?? 0} onChange={event => setPackageDraft(current => ({ ...current, sortOrder: Number(event.target.value) }))} /></label>
           <label className="admin-toggle-field"><input type="checkbox" checked={packageDraft.isActive !== false} onChange={event => setPackageDraft(current => ({ ...current, isActive: event.target.checked }))} /><span>Tampilkan paket di website</span></label>
@@ -730,65 +913,155 @@ export default function AdminPage() {
           </div>
         </form>}
         <div className="admin-package-list">
-          {packages.map(item => <article className={`admin-package-item${item.isActive ? '' : ' is-inactive'}`} key={item.id}>
-            {item.image && <img src={item.image} alt="" />}
-            <div className="admin-package-info">
-              <span>{item.category} {item.isActive ? '' : '· Tidak ditampilkan'}</span>
-              <strong>{item.title}</strong>
-              <small>{item.departure} · {item.duration} · {item.price}</small>
-            </div>
-            <div className="admin-package-actions">
-              <button className="admin-button admin-button-secondary" type="button" onClick={() => {
-                const { id, isActive, sortOrder, ...packageContent } = item;
-                setPackageDraft({ ...packageContent, id, isActive, sortOrder });
-              }}>Ubah</button>
-              {item.isActive && <button className="admin-button admin-button-danger" type="button" onClick={async () => {
-                if (!window.confirm(`Nonaktifkan paket "${item.title}"?`)) return;
-                try {
-                  await apiRequest(`packages/${item.id}`, { method: 'DELETE' });
-                  setPackages(current => current.map(pkg => pkg.id === item.id ? { ...pkg, isActive: false } : pkg));
-                  setWorkingMessage('Paket dinonaktifkan.');
-                } catch (error) {
-                  setPageError(error.message);
-                }
-              }}><Trash2 size={15} /> Nonaktifkan</button>}
-            </div>
-          </article>)}
+          {packages.map(item => {
+            const isWelcomePinned = Number(content?.welcomePoster?.packageId) === item.id;
+            return <article className={`admin-package-item${item.isActive ? '' : ' is-inactive'}`} key={item.id}>
+              {item.image && <img src={item.image} alt="" />}
+              <div className="admin-package-info">
+                <span>{item.category} {item.isActive ? '' : '· Tidak ditampilkan'} {isWelcomePinned ? '· Poster sambutan' : ''}</span>
+                <strong>{item.title}</strong>
+                <small>{item.departure} · {item.duration} · {item.price}</small>
+              </div>
+              <div className="admin-package-actions">
+                <button className="admin-button admin-button-secondary" type="button" onClick={() => {
+                  const { id, isActive, sortOrder, ...packageContent } = item;
+                  setPackageDraft({ ...packageContent, id, isActive, sortOrder });
+                }}>Ubah</button>
+                <button
+                  className={`admin-button ${isWelcomePinned ? 'admin-button-primary' : 'admin-button-secondary'}`}
+                  type="button"
+                  disabled={saving || (!isWelcomePinned && (!item.isActive || !item.image))}
+                  title={!isWelcomePinned && (!item.isActive || !item.image)
+                    ? 'Paket harus aktif dan memiliki gambar untuk dipin.'
+                    : undefined}
+                  onClick={() => void toggleWelcomePosterPin(item)}
+                >
+                  {isWelcomePinned ? <Check size={15} /> : <Plus size={15} />}
+                  {isWelcomePinned ? 'Lepas pin poster' : 'Pin poster sambutan'}
+                </button>
+                {item.isActive && <button className="admin-button admin-button-danger" type="button" onClick={async () => {
+                  if (!window.confirm(`Nonaktifkan paket "${item.title}"?`)) return;
+                  try {
+                    await apiRequest(`packages/${item.id}/deactivate`, { method: 'POST', body: '{}' });
+                    setPackages(current => current.map(pkg => pkg.id === item.id ? { ...pkg, isActive: false } : pkg));
+                    if (isWelcomePinned) {
+                      setContent(current => {
+                        if (!current) return current;
+                        const welcomePoster = { ...current.welcomePoster };
+                        delete welcomePoster.packageId;
+                        return { ...current, welcomePoster };
+                      });
+                    }
+                    setWorkingMessage('Paket dinonaktifkan.');
+                  } catch (error) {
+                    setPageError(error.message);
+                  }
+                }}><Trash2 size={15} /> Nonaktifkan</button>}
+                <button className="admin-button admin-button-danger" type="button" onClick={async () => {
+                  if (!window.confirm(`Hapus permanen paket "${item.title}"? Data pendaftar dan riwayatnya tetap disimpan.`)) return;
+                  setPageError('');
+                  try {
+                    await apiRequest(`packages/${item.id}`, { method: 'DELETE' });
+                    setPackages(current => current.filter(pkg => pkg.id !== item.id));
+                    if (isWelcomePinned) {
+                      setContent(current => {
+                        if (!current) return current;
+                        const welcomePoster = { ...current.welcomePoster };
+                        delete welcomePoster.packageId;
+                        return { ...current, welcomePoster };
+                      });
+                    }
+                    setMediaRefresh(current => current + 1);
+                    setWorkingMessage('Paket dihapus. File gambarnya kini bisa dihapus jika tidak dipakai di tempat lain.');
+                  } catch (error) {
+                    setPageError(error.message);
+                  }
+                }}><Trash2 size={15} /> Hapus paket</button>
+              </div>
+            </article>;
+          })}
         </div>
       </section>}
 
       {tab === 'media' && content && <section className="admin-panel">
         <div className="admin-panel-heading">
-          <div><h2>Foto & video website</h2><p>Ganti media yang tampil di halaman utama dan hero. Teks website tidak diubah di sini.</p></div>
+          <div><h2>Pusat Aset</h2><p>Unggah dan hapus file di sini. Paket dan galeri memilih file yang tersimpan di Pusat Aset.</p></div>
         </div>
-        <div className="admin-media-grid">
-          {getMediaSlots(content).map(slot => {
-            const isVideo = String(slot.path.at(-1)).toLowerCase() === 'video';
-            return <article className="admin-media-card" key={slot.path.join('.')}>
-              <div className="admin-media-preview">
+        <div className="admin-panel-heading admin-media-library-heading">
+          <div><h3>Semua aset</h3><p>File yang masih dipakai tidak dapat dihapus sampai referensinya diganti atau dihapus.</p></div>
+          <label className="admin-upload-button">
+            <Upload size={15} /> Unggah aset
+            <input
+              type="file"
+              accept="image/jpeg,image/png,image/webp,video/mp4,audio/mpeg"
+              onChange={event => {
+                const file = event.target.files?.[0];
+                if (file) void uploadMedia(file);
+                event.target.value = '';
+              }}
+            />
+          </label>
+        </div>
+        {mediaLoading ? <p className="admin-loading">Memuat daftar aset…</p> : <div className="admin-media-grid">
+          {mediaAssets.map(asset => {
+            const mimeType = getAssetMimeType(asset);
+            const isVideo = mimeType.startsWith('video/');
+            const isAudio = mimeType.startsWith('audio/');
+            const isReferenced = asset.isReferenced ||
+              [content, packages, packageDraft, articleDraft, galleryDraft].some(draft => containsString(draft, asset.url));
+            return <article className="admin-media-card" key={asset.path}>
+              <div className="admin-media-preview admin-media-preview-contained">
                 {isVideo
-                  ? <video src={slot.value} controls muted preload="metadata" />
-                  : <img src={slot.value} alt="" loading="lazy" />}
+                  ? <video src={asset.url} controls muted preload="metadata" />
+                  : isAudio
+                    ? <audio src={asset.url} controls preload="metadata" />
+                    : mimeType.startsWith('image/')
+                      ? <img src={asset.url} alt="" loading="lazy" />
+                      : <a href={asset.url} target="_blank" rel="noreferrer">Buka file</a>}
               </div>
-              <strong>{slot.label}</strong>
-              <label className="admin-upload-button">
-                <Upload size={15} /> Ganti {isVideo ? 'video' : 'foto'}
-                <input
-                  type="file"
-                  accept={isVideo ? 'video/mp4' : 'image/jpeg,image/png,image/webp'}
-                  onChange={event => {
-                    const file = event.target.files?.[0];
-                    if (file) void uploadMedia(file, url => updateContent(slot.path, url));
-                    event.target.value = '';
-                  }}
-                />
-              </label>
+              <strong>{asset.originalName}</strong>
+              <small>{getAssetTypeLabel(mimeType)} · {asset.path} · {asset.byteSize ? `${(asset.byteSize / 1024 / 1024).toFixed(1)} MB` : 'Ukuran tidak diketahui'}</small>
+              <span className={`admin-media-usage${isReferenced ? ' is-used' : ''}`}>
+                {isReferenced ? 'Sedang digunakan' : 'Tidak digunakan'}
+              </span>
+              <button
+                className="admin-button admin-button-danger"
+                type="button"
+                disabled={isReferenced || deletingMediaPath === asset.path}
+                onClick={() => void deleteMediaAsset({ ...asset, isReferenced })}
+              >
+                <Trash2 size={15} /> {deletingMediaPath === asset.path ? 'Menghapus…' : 'Hapus permanen'}
+              </button>
             </article>;
           })}
+          {!mediaAssets.length && <p className="admin-empty">Belum ada file di Pusat Aset.</p>}
+        </div>}
+        <div className="admin-panel-heading admin-media-library-heading">
+          <div><h3>Bukti transfer (privat)</h3><p>Dokumen ini hanya dapat dibuka admin. File yang masih terhubung ke pendaftaran tidak dapat dihapus.</p></div>
         </div>
-        <div className="admin-sticky-save">
-          <button className="admin-button admin-button-primary" type="button" disabled={saving} onClick={saveContent}><Save size={16} /> Simpan perubahan</button>
-        </div>
+        {proofLoading ? <p className="admin-loading">Memuat bukti transfer…</p> : <div className="admin-media-grid">
+          {proofAssets.map(asset => <article className="admin-media-card" key={asset.path}>
+            <strong>{asset.originalName}</strong>
+            <small>{getAssetTypeLabel(asset.mimeType)} · {asset.path} · {asset.byteSize ? `${(asset.byteSize / 1024 / 1024).toFixed(1)} MB` : 'Ukuran tidak diketahui'}</small>
+            <span className={`admin-media-usage${asset.isReferenced ? ' is-used' : ''}`}>
+              {asset.isReferenced ? 'Terhubung ke pendaftaran' : 'Tidak terhubung'}
+            </span>
+            <div className="admin-gallery-actions">
+              {asset.id
+                ? <a className="admin-button admin-button-secondary" href={`/api/admin/payment-proofs/${asset.id}/preview`} target="_blank" rel="noreferrer">Buka privat</a>
+                : <span className="admin-media-usage">Belum terindeks</span>}
+              <button
+                className="admin-button admin-button-danger"
+                type="button"
+                disabled={asset.isReferenced || deletingProofId === asset.path}
+                onClick={() => void deleteProofAsset(asset)}
+              >
+                <Trash2 size={15} /> {deletingProofId === asset.path ? 'Menghapus…' : 'Hapus permanen'}
+              </button>
+            </div>
+          </article>)}
+          {!proofAssets.length && <p className="admin-empty">Belum ada bukti transfer yang diunggah.</p>}
+        </div>}
       </section>}
 
       {tab === 'gallery' && content && <section className="admin-panel">
@@ -817,32 +1090,24 @@ export default function AdminPage() {
           <label className="admin-field"><span>Judul</span><input value={galleryDraft.title} maxLength="200" required onChange={event => setGalleryDraft(current => ({ ...current, title: event.target.value }))} /></label>
           <label className="admin-field"><span>Deskripsi</span><textarea rows="3" maxLength="1000" value={galleryDraft.description} onChange={event => setGalleryDraft(current => ({ ...current, description: event.target.value }))} /></label>
           {galleryDraft.type === 'photo' && <label className="admin-field"><span>Teks alternatif foto (opsional)</span><input value={galleryDraft.alt ?? ''} maxLength="300" onChange={event => setGalleryDraft(current => ({ ...current, alt: event.target.value }))} /></label>}
-          <div className="admin-gallery-upload-fields">
-            <label className="admin-upload-button">
-              <Upload size={15} /> Unggah {galleryDraft.type === 'video' ? 'video MP4' : 'foto'}
-              <input
-                type="file"
-                accept={galleryDraft.type === 'video' ? 'video/mp4' : 'image/jpeg,image/png,image/webp'}
-                onChange={event => {
-                  const file = event.target.files?.[0];
-                  if (file) void uploadMedia(file, url => setGalleryDraft(current => ({ ...current, src: url })));
-                  event.target.value = '';
-                }}
-              />
-            </label>
-            {galleryDraft.type === 'video' && <label className="admin-upload-button">
-              <Upload size={15} /> Unggah gambar sampul
-              <input
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
-                onChange={event => {
-                  const file = event.target.files?.[0];
-                  if (file) void uploadMedia(file, url => setGalleryDraft(current => ({ ...current, poster: url })));
-                  event.target.value = '';
-                }}
-              />
-            </label>}
-          </div>
+          <label className="admin-field"><span>{galleryDraft.type === 'video' ? 'Video dari Pusat Aset' : 'Foto dari Pusat Aset'}</span>
+            <AssetReferenceSelect
+              value={galleryDraft.src}
+              mediaAssets={mediaAssets}
+              acceptType={galleryDraft.type === 'video' ? 'video' : 'image'}
+              required
+              onChange={src => setGalleryDraft(current => ({ ...current, src }))}
+            />
+          </label>
+          {galleryDraft.type === 'video' && <label className="admin-field"><span>Gambar sampul dari Pusat Aset</span>
+            <AssetReferenceSelect
+              value={galleryDraft.poster ?? ''}
+              mediaAssets={mediaAssets}
+              acceptType="image"
+              required
+              onChange={poster => setGalleryDraft(current => ({ ...current, poster }))}
+            />
+          </label>}
           <div className="admin-gallery-previews">
             {galleryDraft.src && (galleryDraft.type === 'video'
               ? <video src={galleryDraft.src} controls muted preload="metadata" />
@@ -894,6 +1159,7 @@ export default function AdminPage() {
               ...current,
               articles: { ...current.articles, items: result.articles }
             }));
+            setMediaRefresh(current => current + 1);
             setArticleDraft(null);
             setWorkingMessage('Artikel berhasil disimpan.');
           } catch (error) {
@@ -911,7 +1177,7 @@ export default function AdminPage() {
             value={articleDraft}
             path={[]}
             onChange={(path, value) => setArticleDraft(current => updateAtPath(current, path, value))}
-            onUpload={(file, path) => uploadMedia(file, url => setArticleDraft(current => updateAtPath(current, path, url)))}
+            mediaAssets={mediaAssets}
           />
           <div className="admin-form-actions">
             <button className="admin-button admin-button-primary" type="submit" disabled={saving}><Save size={16} /> Simpan artikel</button>
@@ -939,6 +1205,7 @@ export default function AdminPage() {
                     ...current,
                     articles: { ...current.articles, items: result.articles }
                   }));
+                  setMediaRefresh(current => current + 1);
                   setWorkingMessage('Artikel dihapus.');
                 } catch (error) {
                   setPageError(error.message);
@@ -955,6 +1222,7 @@ export default function AdminPage() {
       packages={packages}
       onClose={() => setSelectedRegistrationId('')}
       onSaved={() => setRegistrationRefresh(current => current + 1)}
+      onProofAssetChanged={() => setMediaRefresh(current => current + 1)}
     />}
   </main>;
 }

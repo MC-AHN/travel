@@ -159,24 +159,6 @@ export function validateGalleryItem(value) {
   };
 }
 
-export function isValidDriveFileUrl(value) {
-  if (typeof value !== 'string' || value.length > 2048) return false;
-  try {
-    const url = new URL(value);
-    if (url.protocol !== 'https:' || url.username || url.password) return false;
-    if (url.hostname === 'drive.google.com') {
-      return /^\/file\/d\/[A-Za-z0-9_-]+(?:\/|$)/.test(url.pathname)
-        || (url.pathname === '/open' && /^[A-Za-z0-9_-]+$/.test(url.searchParams.get('id') ?? ''));
-    }
-    if (url.hostname === 'docs.google.com') {
-      return /^\/(?:document|spreadsheets|presentation|drawings)\/d\/[A-Za-z0-9_-]+(?:\/|$)/.test(url.pathname);
-    }
-  } catch {
-    return false;
-  }
-  return false;
-}
-
 export function isSafePublicUrl(value) {
   if (typeof value !== 'string' || value.length > 2048) return false;
   if (/^\/(?:assets|uploads|api\/uploads)\//.test(value)) return !value.includes('..');

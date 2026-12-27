@@ -3,7 +3,6 @@ import test from 'node:test';
 import { defaultPackages, defaultSiteContent } from '../src/cms/defaultContent.js';
 import {
   isSafePublicUrl,
-  isValidDriveFileUrl,
   validatePackageContent,
   validateSiteContent
 } from './admin-validation.js';
@@ -15,15 +14,13 @@ test('accepts bundled site content and packages for initial seeding', () => {
   }
 });
 
-test('puts the new Umrah offers first and uses their overview poster at first visit', () => {
+test('puts the new Umrah offers first without pinning a default welcome poster', () => {
   assert.deepEqual(defaultPackages.slice(0, 2).map(item => [item.duration, item.price]), [
     ['10 hari', 'Rp28.500.000'],
     ['9 hari', 'Rp31.000.000']
   ]);
-  assert.equal(
-    defaultSiteContent.welcomePoster.image,
-    '/assets/packages/umrah-awal-musim-lampung-2027-overview.jpeg'
-  );
+  assert.equal(defaultSiteContent.welcomePoster.packageId, null);
+  assert.equal(Object.hasOwn(defaultSiteContent.welcomePoster, 'image'), false);
 });
 
 test('only accepts safe public media paths and HTTPS media URLs', () => {
@@ -45,11 +42,4 @@ test('requires a valid company WhatsApp number and supported package details', (
 
   const invalidPackage = { ...defaultPackages[0], price: 'gratis' };
   assert.match(validatePackageContent(invalidPackage).error, /Harga paket/);
-});
-
-test('only accepts direct Google Drive or Google Docs proof links', () => {
-  assert.equal(isValidDriveFileUrl('https://drive.google.com/file/d/abc_123/view?usp=sharing'), true);
-  assert.equal(isValidDriveFileUrl('https://docs.google.com/document/d/abc-123/edit'), true);
-  assert.equal(isValidDriveFileUrl('https://example.com/file/d/abc_123/view'), false);
-  assert.equal(isValidDriveFileUrl('http://drive.google.com/file/d/abc_123/view'), false);
 });

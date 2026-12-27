@@ -445,10 +445,49 @@
 }
 
 .admin-registration-summary a,
-.admin-drive-preview a,
+.admin-proof-preview a,
 .admin-history a {
   color: #14613d;
   font-weight: 700;
+}
+
+.admin-traveler-details {
+  margin-top: 20px;
+  padding: 18px;
+  border: 1px solid #dbe5dc;
+  border-radius: 10px;
+  background: #f8faf7;
+}
+
+.admin-traveler-details h3 {
+  margin: 0 0 14px;
+  color: #19442f;
+}
+
+.admin-traveler-details ol {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding-left: 22px;
+}
+
+.admin-traveler-details li {
+  display: grid;
+  gap: 4px;
+  padding-left: 4px;
+  color: #647168;
+  font-size: .88rem;
+  overflow-wrap: anywhere;
+}
+
+.admin-traveler-details li strong {
+  color: #19442f;
+}
+
+.admin-traveler-details > p {
+  margin: 0;
+  color: #647168;
+  font-size: .88rem;
 }
 
 .admin-modal-backdrop {
@@ -492,12 +531,12 @@
   border-bottom: 1px solid #e8ede8;
 }
 
-.admin-drive-preview {
+.admin-proof-preview {
   display: grid;
   gap: 8px;
 }
 
-.admin-drive-preview iframe {
+.admin-proof-preview iframe {
   width: 100%;
   height: 310px;
   border: 1px solid #dce4dc;
@@ -585,6 +624,7 @@
 }
 
 .admin-package-actions {
+  flex-wrap: wrap;
   justify-content: flex-end;
 }
 
@@ -592,6 +632,10 @@
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 14px;
+}
+
+.admin-media-library-heading {
+  margin-top: 32px;
 }
 
 .admin-media-card {
@@ -610,6 +654,29 @@
   color: #244b34;
   font-size: .88rem;
   line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.admin-media-card > small {
+  color: #718076;
+  font-size: .75rem;
+  overflow-wrap: anywhere;
+}
+
+.admin-media-usage {
+  width: max-content;
+  max-width: 100%;
+  padding: 5px 8px;
+  border-radius: 999px;
+  background: #edf5ee;
+  color: #28613c;
+  font-size: .75rem;
+  font-weight: 700;
+}
+
+.admin-media-usage.is-used {
+  background: #fff4df;
+  color: #805817;
 }
 
 .admin-media-preview {
@@ -625,6 +692,11 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+
+.admin-media-preview-contained img,
+.admin-media-preview-contained video {
+  object-fit: contain;
 }
 
 .admin-gallery-grid {
@@ -825,6 +897,11 @@
     padding: 12px 18px;
   }
 
+  .admin-media-grid,
+  .admin-gallery-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .admin-main {
     width: min(100% - 24px, 1280px);
     padding-top: 28px;
@@ -845,6 +922,11 @@
   .admin-page-heading,
   .admin-panel-heading {
     align-items: flex-start;
+  }
+
+  .admin-media-grid,
+  .admin-gallery-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .admin-list-tools,

@@ -30,13 +30,22 @@ export function SiteContentProvider({ children }) {
         }
       } catch (error) {
         if (error instanceof Error && error.name === 'AbortError') return;
-        console.error('Unable to load editable site content; using bundled defaults:', error);
+        console.error('Unable to load editable site content; using default content:', error);
       }
     };
 
     void loadSiteData();
     return () => controller.abort();
   }, []);
+
+  useEffect(() => {
+    const heroPoster = siteData.content.hero?.videos?.[0]?.poster;
+    const aboutBackground = siteData.content.itinerary?.items
+      ?.find(item => item.image?.includes('madinah-architecture-background'))?.image;
+    const cssImage = value => value ? `url(${JSON.stringify(value)})` : 'none';
+    document.documentElement.style.setProperty('--hero-reduced-motion-image', cssImage(heroPoster));
+    document.documentElement.style.setProperty('--about-profile-image', cssImage(aboutBackground));
+  }, [siteData]);
 
   const value = useMemo(() => siteData, [siteData]);
   return <SiteContentContext.Provider value={value}>{children}</SiteContentContext.Provider>;

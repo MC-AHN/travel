@@ -160,12 +160,12 @@ export function createMemorySupabase(seed = {}) {
       );
       if (!registration) return { data: null, error: null };
       if (registration.payment_status === args.p_new_status &&
-        (registration.proof_drive_url ?? null) === args.p_proof_drive_url) {
+        (registration.proof_storage_path ?? null) === (args.p_proof_storage_path ?? null)) {
         return { data: { changed: false }, error: null };
       }
       Object.assign(registration, {
         payment_status: args.p_new_status,
-        proof_drive_url: args.p_proof_drive_url,
+        proof_storage_path: args.p_proof_storage_path ?? null,
         paid_at: args.p_new_status === 'paid' ? registration.paid_at ?? new Date().toISOString() : null,
         updated_by_admin_id: args.p_admin_user_id,
         updated_at: new Date().toISOString()

@@ -2,7 +2,7 @@ name: Backup Supabase to Google Drive
 
 on:
   schedule:
-    - cron: "0 2 * * *"
+    - cron: "0 19 * * *"
   workflow_dispatch:
 
 permissions:
@@ -21,16 +21,36 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes postgresql-client rclone gpg
 
+      - name: Select backup tier
+        id: tier
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "full_types=manual" >> "$GITHUB_OUTPUT"
+          elif [ "$(TZ=Asia/Jakarta date +%u)" = "1" ]; then
+            if [ "$(TZ=Asia/Jakarta date +%-d)" -le 7 ]; then
+              echo "full_types=weekly,monthly" >> "$GITHUB_OUTPUT"
+            else
+              echo "full_types=weekly" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "full_types=none" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Install Node dependencies
+        if: steps.tier.outputs.full_types != 'none'
         run: npm ci
 
-      - name: Build backup directory
+      - name: Prepare database backup
+        run: mkdir -p backup/database
+
+      - name: Download Supabase Storage objects for full snapshots
+        if: steps.tier.outputs.full_types != 'none'
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
         run: |
-          mkdir -p backup/database backup/storage
-          node scripts/backup-supabase-storage.mjs backup/storage
+          mkdir -p backup/storage
+          node scripts/backup-supabase-storage.mjs backup/storage site-media payment-proofs
 
       - name: Dump public database
         env:
@@ -44,38 +64,55 @@ jobs:
             --dbname="$SUPABASE_DB_URL" \
             --file=backup/database/public.dump
 
-      - name: Create manifest
-        run: |
-          node -e "const fs=require('fs');fs.writeFileSync('backup/manifest.json',JSON.stringify({createdAt:new Date().toISOString(),database:{file:'database/public.dump'},storage:{directory:'storage'}},null,2))"
-
-      - name: Encrypt backup archive
+      - name: Create encrypted backup archives
         env:
           BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+          FULL_TYPES: ${{ steps.tier.outputs.full_types }}
         run: |
-          export date_stamp="$(date -u +%Y-%m-%dT%H-%M-%SZ)"
-          tar -C backup -czf "/tmp/${date_stamp}-supabase.tar.gz" .
+          export DATE_STAMP="$(date -u +%Y-%m-%dT%H-%M-%SZ)"
+          echo "DATE_STAMP=$DATE_STAMP" >> "$GITHUB_ENV"
+          node -e "const fs=require('fs');fs.writeFileSync('backup/manifest.json',JSON.stringify({createdAt:new Date().toISOString(),database:{file:'database/public.dump'},storage:process.env.FULL_TYPES==='none'?null:{directory:'storage',buckets:['site-media','payment-proofs']}},null,2))"
+          tar -C backup -czf "/tmp/${DATE_STAMP}-database.tar.gz" database/public.dump manifest.json
           gpg --batch --yes --pinentry-mode loopback --passphrase "$BACKUP_PASSPHRASE" \
             --symmetric --cipher-algo AES256 \
-            --output "/tmp/${date_stamp}-supabase.tar.gz.gpg" \
-            "/tmp/${date_stamp}-supabase.tar.gz"
-          echo "BACKUP_FILE=/tmp/${date_stamp}-supabase.tar.gz.gpg" >> "$GITHUB_ENV"
+            --output "/tmp/${DATE_STAMP}-database.tar.gz.gpg" \
+            "/tmp/${DATE_STAMP}-database.tar.gz"
+          if [ "$FULL_TYPES" != "none" ]; then
+            IFS=',' read -r -a FULL_TYPE_LIST <<< "$FULL_TYPES"
+            for FULL_TYPE in "${FULL_TYPE_LIST[@]}"; do
+              tar -C backup -czf "/tmp/${DATE_STAMP}-${FULL_TYPE}-supabase.tar.gz" .
+              gpg --batch --yes --pinentry-mode loopback --passphrase "$BACKUP_PASSPHRASE" \
+                --symmetric --cipher-algo AES256 \
+                --output "/tmp/${DATE_STAMP}-${FULL_TYPE}-supabase.tar.gz.gpg" \
+                "/tmp/${DATE_STAMP}-${FULL_TYPE}-supabase.tar.gz"
+            done
+          fi
 
       - name: Configure Google Drive
         env:
-          RCLONE_CONFIG: ${{ secrets.RCLONE_CONFIG }}
+          RCLONE_CONFIG_SECRET: ${{ secrets.RCLONE_CONFIG }}
         run: |
           mkdir -p "$HOME/.config/rclone"
-          printf '%s' "$RCLONE_CONFIG" > "$HOME/.config/rclone/rclone.conf"
+          printf '%s' "$RCLONE_CONFIG_SECRET" > "$HOME/.config/rclone/rclone.conf"
           chmod 600 "$HOME/.config/rclone/rclone.conf"
+          echo "RCLONE_CONFIG=$HOME/.config/rclone/rclone.conf" >> "$GITHUB_ENV"
 
-      - name: Upload encrypted backup
+      - name: Upload daily database backup
         run: |
-          rclone copy "$BACKUP_FILE" gdrive:WisataSafarMadinaBackups/supabase/ \
-            --config "$HOME/.config/rclone/rclone.conf"
+          rclone copyto "/tmp/${DATE_STAMP}-database.tar.gz.gpg" \
+            "gdrive:WisataSafarMadinaBackups/supabase/database/daily/${DATE_STAMP}-database.tar.gz.gpg"
 
-      - name: Apply retention
+      - name: Upload full snapshot
+        if: steps.tier.outputs.full_types != 'none'
+        env:
+          FULL_TYPES: ${{ steps.tier.outputs.full_types }}
         run: |
-          rclone delete gdrive:WisataSafarMadinaBackups/supabase/ \
-            --config "$HOME/.config/rclone/rclone.conf" \
-            --min-age 30d \
-            --include "*.gpg"
+          IFS=',' read -r -a FULL_TYPE_LIST <<< "$FULL_TYPES"
+          for FULL_TYPE in "${FULL_TYPE_LIST[@]}"; do
+            rclone copyto "/tmp/${DATE_STAMP}-${FULL_TYPE}-supabase.tar.gz.gpg" \
+              "gdrive:WisataSafarMadinaBackups/supabase/full/${FULL_TYPE}-${DATE_STAMP}-supabase.tar.gz.gpg"
+          done
+
+      - name: Apply backup retention (7 daily, 4 weekly, 1 monthly)
+        run: |
+          node scripts/prune-supabase-backups.mjs gdrive:WisataSafarMadinaBackups/supabase

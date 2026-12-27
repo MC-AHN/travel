@@ -1,8 +1,9 @@
 import { packages, testimonials } from '../data.js';
+import { rewriteBundledAssetUrls } from './media.js';
 
 export const defaultPackages = packages;
 
-export const defaultSiteContent = {
+export const defaultSiteContent = rewriteBundledAssetUrls({
   site: {
     name: 'Safar Wisata Madina',
     tagline: 'Safar Wisata Madina, teman perjalanan ibadah dan wisata Anda.',
@@ -16,8 +17,7 @@ export const defaultSiteContent = {
     footerNote: 'Konsep rekonstruksi frontend untuk evaluasi desain.'
   },
   welcomePoster: {
-    image: '/assets/packages/umrah-awal-musim-lampung-2027-overview.jpeg',
-    alt: 'Poster pilihan paket Umrah Awal Musim Lampung Juni dan Juli 2027',
+    packageId: null,
     message: 'Tutup poster untuk memutar musik latar.'
   },
   hero: {
@@ -34,7 +34,7 @@ export const defaultSiteContent = {
       { video: '/assets/videos/hero-pembimbing.mp4', poster: '/assets/videos/gallery-hero-pembimbing.webp' },
       { video: '/assets/videos/whatsapp-2026-10-27-102806-pembimbing-migdad.mp4', poster: '/assets/videos/gallery-whatsapp-2026-10-27-102806-pembimbing-migdad.webp' },
       { video: '/assets/videos/hero-ibadah.mp4', poster: '/assets/videos/hero-ibadah-poster.webp' },
-      { video: '/assets/videos/hero-madinah.mp4', poster: '/assets/videos/hero-madinah-poster.webp' }
+      { video: '/assets/videos/hero-madinah.mp4', poster: '/assets/videos/gallery-hero-madinah.webp' }
     ]
   },
   trust: {
@@ -264,4 +264,4 @@ export const defaultSiteContent = {
       { id: 'whatsapp-perjalanan-jamaah', type: 'video', title: 'Perjalanan jamaah', description: 'Cuplikan perjalanan bersama rombongan.', src: '/assets/videos/whatsapp-2026-10-27-102815-perjalanan-jamaah.mp4', poster: '/assets/videos/gallery-whatsapp-2026-10-27-102815-perjalanan-jamaah.webp' }
     ]
   }
-};
+});

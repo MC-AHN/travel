@@ -1,14 +1,16 @@
-# Alfajr × Jejak Imani × Ghufran
+# Safarwisatamadina × Jejak Imani × Ghufran
 
 Website React/Vite dengan API Express, database Supabase, dan konfigurasi deploy untuk Vercel maupun Cloudflare Workers. Fitur mencakup pendaftaran, pengecekan status pendaftaran, dashboard admin, manajemen paket dan konten website, serta media website di Supabase Storage.
 
 ## Menyiapkan Supabase
 
 1. Buat project di Supabase dan simpan Project URL, publishable key, serta secret key.
-2. Buka **SQL Editor**, lalu jalankan file di `supabase/migrations/` berurutan berdasarkan nama. Migration pertama membuat skema, berikutnya memberi hak akses API server, dan migration terakhir mengganti autentikasi serta menghapus tabel riwayat status dan sesi lama.
-3. Di Storage, migrasi menyiapkan bucket publik `site-media` untuk media website. Bukti transfer tetap disimpan sebagai tautan Google Drive privat, bukan file publik.
+2. Buka **SQL Editor**, lalu jalankan file di `supabase/migrations/` berurutan berdasarkan nama. Migration menyiapkan skema, akses API server, autentikasi admin, dan data identitas jamaah per pendaftaran.
+3. Di Storage, migrasi menyiapkan bucket publik `site-media` untuk media website dan bucket privat `payment-proofs` untuk bukti transfer.
 
-Migration terakhir menghapus permanen catatan perubahan status pembayaran yang sudah ada. Pastikan kamu memang tidak memerlukan riwayat tersebut sebelum menjalankannya. Jangan pernah memasukkan secret key ke kode browser, Git, atau variabel dengan awalan `VITE_`.
+Migration `202611300003_admin_jwt_and_remove_history.sql` menghapus permanen catatan perubahan status pembayaran yang sudah ada. Pastikan kamu memang tidak memerlukan riwayat tersebut sebelum menjalankannya. Jangan pernah memasukkan secret key ke kode browser, Git, atau variabel dengan awalan `VITE_`.
+
+Migration `202612270001_remove_drive_payment_proofs.sql` menghapus kolom URL bukti Google Drive dari pendaftaran, tetapi tidak menghapus baris pendaftaran atau data lainnya.
 
 ## Menjalankan lokal
 
@@ -92,9 +94,11 @@ Untuk pengujian lokal, buat file `.dev.vars` (file ini diabaikan Git) dengan `SU
 
 Cloudflare Free membatasi pemanggilan Worker; file statis tidak memakai kuota request Worker. Supabase Free juga dapat menjeda project yang tidak aktif selama seminggu, membatasi ukuran database 500 MB dan Storage 1 GB, serta tidak menyediakan backup database terkelola. Paket gratis cocok untuk mulai dan uji trafik kecil, tetapi tidak memberi SLA atau jaminan kesiapan operasional untuk layanan komersial penting.
 
+Media website disimpan pada bucket publik Supabase Storage `site-media`; record paket dan konten website di Supabase menunjuk ke URL publik tersebut. Migrasi awal telah memindahkan 44 aset dari `public/assets/` ke Storage dan memperbarui referensi `site_content` serta `site_packages`; sumber statis lokal sudah dihapus setelah backup diverifikasi. Aset baru yang diunggah lewat dashboard langsung disimpan di Storage. `npm run db:migrate-assets` hanya untuk migrasi awal dan membutuhkan kembali file sumber di `public/assets/`; jangan jalankan setelah direktori sumber dihapus.
+
 ## Backup ke Google Drive
 
-GitHub Actions membuat backup setiap hari pukul 02:00 UTC lalu mengirim arsip terenkripsi ke Google Drive. Backup mencakup dump skema dan data PostgreSQL dari schema `public` serta semua objek pada bucket Supabase `site-media`. Arsip GPG hanya dapat dibuka memakai `BACKUP_PASSPHRASE`.
+GitHub Actions menjalankan backup setiap hari pukul 02.00 WIB (19.00 UTC). Database dicadangkan setiap hari; setiap Senin database dan seluruh objek bucket Supabase `site-media` serta `payment-proofs` dicadangkan bersama. Pada Senin pertama tiap bulan dibuat backup mingguan dan bulanan secara terpisah. Arsip dienkripsi dengan GPG dan hanya dapat dibuka memakai `BACKUP_PASSPHRASE`.
 
 Konfigurasi rahasia GitHub yang dibutuhkan pada repository:
 
@@ -104,11 +108,11 @@ Konfigurasi rahasia GitHub yang dibutuhkan pada repository:
 - `BACKUP_PASSPHRASE`: password panjang untuk enkripsi GPG.
 - `RCLONE_CONFIG`: konfigurasi rclone untuk remote bernama `gdrive` yang mengarah ke folder Drive pribadi.
 
-Rclone mengunggah ke folder Drive bernama `WisataSafarMadinaBackups/supabase`. Workflow publik tidak menyimpan dump mentah atau secret di kode. Retensi otomatis menghapus arsip Google Drive yang lebih tua dari 30 hari.
+Rclone mengunggah ke folder Drive `WisataSafarMadinaBackups/supabase`. Workflow publik tidak menyimpan dump mentah atau secret di kode. Retensi membatasi penyimpanan hingga tujuh arsip database harian, empat arsip lengkap mingguan, dan satu arsip lengkap bulanan—maksimal 12 file. Backup manual dihitung dalam kuota empat arsip mingguan. Arsip lengkap lama yang masih berada langsung di folder `supabase/` juga dihitung dalam kuota tersebut dan dibersihkan oleh workflow.
 
 ### Memulihkan backup
 
-1. Unduh satu file `.tar.gz.gpg` dari Drive. Gunakan komputer tepercaya dengan GPG dan PostgreSQL client terpasang.
+1. Untuk memulihkan database terbaru, unduh arsip dari `database/daily/`. Untuk memulihkan database beserta media, unduh arsip dari `full/`. Gunakan komputer tepercaya dengan GPG dan PostgreSQL client terpasang.
 2. Dekripsi arsip dengan passphrase backup, lalu ekstrak:
 
    ```bash
@@ -118,7 +122,7 @@ Rclone mengunggah ke folder Drive bernama `WisataSafarMadinaBackups/supabase`. W
    tar -xzf backup.tar.gz -C restored
    ```
 
-3. Buat project Supabase baru dan jalankan migration di `supabase/migrations/` berurutan untuk menyiapkan tabel, function, akses server, dan bucket `site-media`.
+3. Buat project Supabase baru dan jalankan migration di `supabase/migrations/` berurutan untuk menyiapkan tabel, function, akses server, bucket publik `site-media`, dan bucket privat `payment-proofs`.
 4. Pulihkan data database menggunakan connection string project baru:
 
    ```bash
@@ -127,9 +131,9 @@ Rclone mengunggah ke folder Drive bernama `WisataSafarMadinaBackups/supabase`. W
      restored/database/public.dump
    ```
 
-5. Unggah kembali isi `restored/storage/` ke bucket `site-media` dengan mempertahankan struktur folder dan nama file. Setelah itu set `SUPABASE_URL`, publishable key, dan secret key baru pada Cloudflare Worker, lalu deploy ulang.
+5. Jika menggunakan backup lengkap baru, unggah `restored/storage/site-media/` ke bucket `site-media` dan `restored/storage/payment-proofs/` ke bucket privat `payment-proofs`, pertahankan struktur folder dan nama file. Arsip lengkap lama menaruh objek langsung di `restored/storage/` dan hanya berisi bucket `site-media`. Setelah itu set `SUPABASE_URL`, publishable key, dan secret key baru pada Cloudflare Worker, lalu deploy ulang. Backup database harian tidak memiliki folder `storage`.
 
-Lakukan uji pemulihan ke project terpisah sebelum mengandalkan backup untuk insiden sungguhan. Jadwal harian berarti perubahan sejak backup terakhir mungkin hilang (hingga sekitar 24 jam). Passphrase tidak dapat dipulihkan dari Drive atau GitHub; simpan terpisah di password manager.
+Lakukan uji pemulihan ke project terpisah sebelum mengandalkan backup untuk insiden sungguhan. Perubahan database sejak backup harian terakhir dapat hilang hingga sekitar 24 jam, sedangkan perubahan media sejak backup lengkap terakhir dapat hilang hingga sekitar satu minggu. Passphrase tidak dapat dipulihkan dari Drive atau GitHub; simpan terpisah di password manager.
 
 ## Deploy ke DirectAdmin
 
@@ -142,7 +146,7 @@ Branch ini dapat dijalankan sebagai aplikasi Node.js mandiri di DirectAdmin:
    - `SUPABASE_URL`
    - `SUPABASE_PUBLISHABLE_KEY`
    - `SUPABASE_SECRET_KEY`
-4. Jalankan `npm run build` dari root aplikasi agar folder `dist/` tersedia, lalu `npm run db:seed` untuk menambahkan paket baru dan memperbarui poster sambutan bawaan.
+4. Jalankan `npm run build` dari root aplikasi agar folder `dist/` tersedia, lalu `npm run db:seed` untuk menambahkan paket baru.
 5. Restart aplikasi dan pastikan `/api/health` mengembalikan `{"status":"ok"}`. Jika gagal, periksa koneksi Supabase, migrasi database, dan environment variables.
 
 `SUPABASE_SECRET_KEY` hanya digunakan server dan tidak boleh diberi awalan `VITE_`. Build memerlukan URL Supabase, publishable key, dan flag registrasi agar konfigurasi browser masuk ke bundle. Startup file menyajikan `dist/` dan API Express pada origin yang sama; Vercel tetap memakai konfigurasi serverless yang sudah ada.
@@ -155,19 +159,19 @@ Menu utama berisi Beranda, Paket, Daftar, Cek Pendaftaran, Galeri, Artikel, dan 
 
 ## Pendaftaran dan CMS
 
-Setiap submit langsung membuat satu pendaftaran terpisah di server dan menghasilkan kode enam digit dengan format `XXX-XXX`. Nomor telepon dapat dimasukkan dengan memilih negara (Indonesia `+62` sebagai default); server menormalkan nomor ke format internasional E.164 untuk penyimpanan dan pencarian. Tidak ada cookie pendaftaran; untuk melihat detail dan status pembayaran setelah halaman ditutup, buka `/cek-pendaftaran` lalu masukkan kode dan nomor telepon yang digunakan saat mendaftar. Tombol WhatsApp membuka chat dengan pesan struk yang sudah disiapkan, tetapi pesan tetap perlu dikirim oleh pengguna. Pembayaran dikonfirmasi manual oleh admin. Dashboard dapat mengelola pendaftar, status pembayaran, paket, media website, galeri, dan artikel. Menu Galeri mendukung tambah/hapus foto atau video, mengganti file media, serta mengedit judul dan deskripsi. Unggahan media menggunakan signed upload ke Supabase Storage agar file tidak melewati batas ukuran request Vercel.
+Setiap submit langsung membuat satu pendaftaran terpisah di server dan menghasilkan kode enam digit dengan format `XXX-XXX`. Nomor telepon dapat dimasukkan dengan memilih negara (Indonesia `+62` sebagai default); server menormalkan nomor ke format internasional E.164 untuk penyimpanan dan pencarian. Tidak ada cookie pendaftaran; untuk melihat detail dan status pembayaran setelah halaman ditutup, buka `/cek-pendaftaran` lalu masukkan kode dan nomor telepon yang digunakan saat mendaftar. Tombol WhatsApp membuka chat dengan pesan struk yang sudah disiapkan, tetapi pesan tetap perlu dikirim oleh pengguna. Pembayaran dikonfirmasi manual oleh admin. Bukti transfer diunggah dari detail pendaftaran, disimpan di bucket privat, dan hanya dapat dibuka admin. Dashboard dapat mengelola pendaftar, paket, Pusat Aset, galeri, dan artikel. File website diunggah dari Pusat Aset; paket, galeri, dan artikel memilih file yang sudah ada. Paket dapat dipin sebagai poster sambutan tanpa menghilangkan paket dari katalog; jika tidak ada paket aktif yang dipin, poster sambutan tidak ditampilkan. Menghapus item galeri melepas referensinya saja, sedangkan file fisik dihapus terpisah dari Pusat Aset setelah tidak dipakai di mana pun.
 
 Login admin memakai satu JWT bertanda tangan per akun dengan masa berlaku 12 jam. Token JWT aktif disimpan pada baris admin—tidak dibuat baris sesi baru setiap login. Login baru menggantikan sesi sebelumnya; logout dan reset password mencabut sesi aktif. Isi JWT dapat dibaca pemegang token, tetapi klaimnya tidak dapat diubah tanpa signing secret. Karena token aktif tersimpan di database, lindungi akses dashboard Supabase dan secret key.
 
-Dashboard mengelola pendaftar, paket beserta fasilitas, penggantian foto/video yang sudah dipakai website, dan artikel. Teks website selain data paket dan artikel tidak dapat diedit lewat dashboard. Perubahan status pembayaran tidak menyimpan tabel riwayat; migration autentikasi juga menghapus tabel `admin_sessions` lama.
+Dashboard mengelola pendaftar, paket beserta fasilitas dan pin poster sambutan, galeri, serta artikel. Hero tidak memiliki kontrol penggantian media di dashboard. Tab **Pusat Aset** mengelola file website dari bucket `site-media` serta bukti transfer dari bucket privat `payment-proofs`. File yang masih direferensikan oleh konten website, paket, galeri, artikel, atau pendaftaran tidak dapat dihapus permanen. Paket dapat dinonaktifkan agar tersembunyi tetapi tetap tersimpan, atau dihapus permanen; data pendaftaran beserta snapshot nama paket dan harga tetap dipertahankan. Menonaktifkan atau menghapus paket yang dipin juga melepas pin poster sambutan. Bukti transfer hanya dapat dibuka admin melalui tautan sementara. Teks website selain data paket dan artikel tidak dapat diedit lewat dashboard. Perubahan status pembayaran tidak menyimpan tabel riwayat; migration autentikasi juga menghapus tabel `admin_sessions` lama.
 
 ## Backup database dan media
 
-Supabase Free tidak menyediakan backup database terjadwal yang dapat diunduh. Sebelum menerima pendaftaran sungguhan, buat ekspor logis rutin—setiap hari jika ada transaksi, atau setidaknya setiap minggu—menggunakan [panduan backup/restore resmi Supabase](https://supabase.com/docs/guides/platform/migrating-within-supabase/backup-restore#back-up-database-using-the-cli). Panduan tersebut memakai Supabase CLI dan Docker serta mengekspor role, skema, dan data secara terpisah.
+Supabase Free tidak menyediakan backup database terjadwal yang dapat diunduh; backup otomatis yang dijelaskan di atas dijalankan dan dikelola oleh GitHub Actions, bukan oleh Supabase. Pastikan workflow dan secret GitHub tetap aktif, dan uji pemulihan berkala ke project Supabase terpisah.
 
-Simpan hasil backup di lokasi privat di luar repository, batasi aksesnya, enkripsi sebelum mengunggah ke penyimpanan lain, dan uji pemulihan berkala ke project Supabase terpisah. Ekspor berisi nama, nomor WhatsApp, catatan, dan data pendaftaran jamaah; jangan commit, kirim lewat chat, atau taruh di bucket publik.
+Arsip database berisi nama, nomor WhatsApp, catatan, dan data pendaftaran jamaah. Arsip lengkap juga mencakup bukti transfer privat. Batasi akses Drive dan simpan `BACKUP_PASSPHRASE` terpisah dari backup; jangan commit arsip, kirim lewat chat, atau menaruh data tersebut di bucket publik.
 
-Dump database tidak mencakup isi file pada Supabase Storage. Salin juga objek bucket `site-media` ke penyimpanan privat terpisah; backup hanya metadata tabel tidak dapat memulihkan foto/video yang terhapus. Simpan migration SQL di Git sebagai backup struktur skema, bukan sebagai pengganti backup data pelanggan. Supabase Pro menyertakan backup harian database dengan retensi 7 hari, tetapi file Storage tetap perlu dicadangkan terpisah.
+Backup database harian tidak mencakup isi file Supabase Storage; gunakan backup lengkap mingguan/bulanan untuk memulihkan media website dan bukti transfer. Migration SQL di Git membantu memulihkan struktur skema, tetapi bukan pengganti backup data pelanggan.
 
 Sebelum menerima pendaftaran sungguhan, pastikan informasi paket, nomor WhatsApp, rekening, dan konten lain telah dikonfirmasi perusahaan. Data pembayaran tetap memerlukan verifikasi admin.
 

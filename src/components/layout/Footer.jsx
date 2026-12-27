@@ -59,7 +59,7 @@ export default function Footer() {
     </div>
     <div className="container footer-bottom">
       <span>© {new Date().getFullYear()} {site.name}</span>
-      <span>{site.footerNote}</span>
+      <a className="footer-admin-link" href="/admin">Login admin</a>
       <a href={getSectionHref('beranda')}>Kembali ke atas ↑</a>
     </div>
   </footer>;

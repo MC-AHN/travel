@@ -26,18 +26,17 @@ if (!existingContent) {
   });
   if (error) throw error;
 } else if (
-  existingContent.content_json?.welcomePoster?.image ===
-  '/assets/packages/umrah-full-ramadhan-lampung-2027-30-hari-rp39-juta.jpeg'
+  existingContent.content_json?.welcomePoster?.image ||
+  existingContent.content_json?.welcomePoster?.alt
 ) {
+  const welcomePoster = { ...existingContent.content_json.welcomePoster };
+  delete welcomePoster.image;
+  delete welcomePoster.alt;
   const { error } = await supabase.from('site_content')
     .update({
       content_json: {
         ...existingContent.content_json,
-        welcomePoster: {
-          ...existingContent.content_json.welcomePoster,
-          image: defaultSiteContent.welcomePoster.image,
-          alt: defaultSiteContent.welcomePoster.alt
-        }
+        welcomePoster
       }
     })
     .eq('id', 1);
