@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { ArrowDown, ArrowUp, Check, Download, LogOut, Plus, Save, Search, Trash2, Upload, X } from 'lucide-react';
 import { createWhatsAppHref } from '../ui/common.jsx';
 import PhoneNumberField from '../ui/PhoneNumberField.jsx';
+import { defaultPackages } from '../../cms/defaultContent.js';
 import { supabaseBrowserClient } from '../../cms/supabaseClient.js';
 import { formatPhoneNumber, splitPhoneNumber } from '../../utils/phone-numbers.js';
 import '../../admin.css';
@@ -51,6 +52,16 @@ function blankLike(value) {
   if (typeof value === 'number') return 0;
   if (typeof value === 'boolean') return false;
   return '';
+}
+
+function blankPackageContent(category = 'Umrah') {
+  const template = defaultPackages.find(item => item.category === category) ??
+    defaultPackages.find(item => item.category === 'Umrah');
+  return { ...blankLike(template), category };
+}
+
+function getAtPath(value, path) {
+  return path.reduce((current, key) => current?.[key], value);
 }
 
 function updateAtPath(value, path, nextValue) {
@@ -115,9 +126,10 @@ function AssetReferenceSelect({ value, onChange, mediaAssets, acceptType = 'imag
   </select>;
 }
 
-function ContentNode({ name, value, path, onChange, mediaAssets }) {
+function ContentNode({ name, value, path, onChange, mediaAssets, schemaTemplate }) {
   const arrayTemplate = React.useRef(Array.isArray(value) ? value[0] : undefined);
   if (Array.isArray(value)) {
+    const schemaArray = getAtPath(schemaTemplate, path);
     return <fieldset className="admin-content-group">
       <legend>{humanize(name)}</legend>
       <div className="admin-array-items">
@@ -159,13 +171,14 @@ function ContentNode({ name, value, path, onChange, mediaAssets }) {
             path={[...path, index]}
             onChange={onChange}
             mediaAssets={mediaAssets}
+            schemaTemplate={schemaTemplate}
           />
         </div>)}
       </div>
       <button
         className="admin-button admin-button-secondary"
         type="button"
-        onClick={() => onChange(path, [...value, blankLike(value[0] ?? arrayTemplate.current ?? '')])}
+        onClick={() => onChange(path, [...value, blankLike(value[0] ?? arrayTemplate.current ?? schemaArray?.[0] ?? '')])}
       ><Plus size={16} /> Tambah item</button>
     </fieldset>;
   }
@@ -181,6 +194,7 @@ function ContentNode({ name, value, path, onChange, mediaAssets }) {
           path={[...path, key]}
           onChange={onChange}
           mediaAssets={mediaAssets}
+          schemaTemplate={schemaTemplate}
         />)}
       </div>
     </fieldset>;
@@ -814,6 +828,13 @@ export default function AdminPage() {
     const editable = Object.fromEntries(
       Object.entries(current).filter(([key]) => !['id', 'packageKey', 'isActive', 'sortOrder'].includes(key))
     );
+    if (!current.id && path.length === 1 && path[0] === 'category') {
+      const nextContent = blankPackageContent(nextValue);
+      for (const key of ['title', 'departure', 'image', 'tag', 'highlight']) {
+        if (key in nextContent && editable[key]) nextContent[key] = editable[key];
+      }
+      return { ...current, ...nextContent };
+    }
     return { ...current, ...updateAtPath(editable, path, nextValue) };
   });
 
@@ -889,8 +910,9 @@ export default function AdminPage() {
         <div className="admin-panel-heading">
           <div><h2>Kelola paket</h2><p>Tambah, ubah, urutkan, nonaktifkan, atau hapus paket.</p></div>
           <button className="admin-button admin-button-primary" type="button" onClick={() => setPackageDraft({
-            category: 'Umrah', title: '', departure: '', duration: '', date: '', price: '', image: '',
-            isActive: true, sortOrder: packages.length
+            ...blankPackageContent(),
+            isActive: true,
+            sortOrder: packages.length
           })}><Plus size={16} /> Tambah paket</button>
         </div>
         {packageDraft && <form className="admin-package-editor" onSubmit={savePackage}>
@@ -904,6 +926,7 @@ export default function AdminPage() {
             path={[]}
             onChange={updatePackage}
             mediaAssets={mediaAssets}
+            schemaTemplate={defaultPackages.find(item => item.category === packageDraft.category) ?? defaultPackages[0]}
           />
           <label className="admin-field"><span>Urutan tampil</span><input type="number" value={packageDraft.sortOrder ?? 0} onChange={event => setPackageDraft(current => ({ ...current, sortOrder: Number(event.target.value) }))} /></label>
           <label className="admin-toggle-field"><input type="checkbox" checked={packageDraft.isActive !== false} onChange={event => setPackageDraft(current => ({ ...current, isActive: event.target.checked }))} /><span>Tampilkan paket di website</span></label>
